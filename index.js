@@ -20,6 +20,21 @@ const { gestionnaireErreurs } = require("./middleware/erreurs");
 
 const app = express();
 
+// Configuration du proxy de confiance (nombre de proxys devant l'API, ex. 1
+// derrière Railway/Nginx). Sans cela, req.ip serait l'IP du proxy et le
+// rate-limit ne distinguerait plus les clients. Une valeur vide désactive
+// explicitement le réglage (comportement Express par défaut).
+if (process.env.TRUST_PROXY) {
+  const valeur = process.env.TRUST_PROXY.trim();
+  if (/^\d+$/.test(valeur)) {
+    app.set("trust proxy", Number(valeur));
+  } else if (valeur.toLowerCase() === "true" || valeur.toLowerCase() === "false") {
+    app.set("trust proxy", valeur.toLowerCase() === "true");
+  } else {
+    app.set("trust proxy", valeur);
+  }
+}
+
 // Documentation Swagger : exposée UNIQUEMENT hors production.
 // En production, /docs et /api-docs ne sont pas enregistrés du tout -> 404.
 const exposeSwagger = process.env.NODE_ENV !== "production";
@@ -56,9 +71,11 @@ app.use(
   rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 100,
-    /* Exemption IP locale UNIQUEMENT pour les tests de sécurité en local.
-       Ne jamais activer cette exemption en production. */
+    /* Exemption IP locale UNIQUEMENT pour les tests de sécurité en
+       développement. En production, le limiteur global s'applique à toutes
+       les IP, y compris localhost/proxy. */
     skip: (req) => {
+      if (process.env.NODE_ENV === "production") return false;
       const ip = req.ip || req.connection?.remoteAddress || req.socket?.remoteAddress || '';
       return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1' || ip === 'localhost';
     },
