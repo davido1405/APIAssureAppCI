@@ -82,11 +82,10 @@ function gestionnaireErreurs(err, req, res, next) {
     return next(err);
   }
 
-  // En 5xx : message générique. En 4xx : message utilisateur de l'erreur.
-  const message =
-    status >= 500
-      ? "Erreur serveur"
-      : (err && err.message) || "Requête invalide";
+  // En 5xx : message générique. En 4xx : message générique également, afin
+  // de ne jamais relayer error.message (détails internes ou de parsing).
+  // Les erreurs d'upload utilisateur passent par gestErrUpload en amont.
+  const message = status >= 500 ? "Erreur serveur" : "Requête invalide";
 
   // Le corps ne contient JAMAIS de pile d'appels, quel que soit NODE_ENV.
   return res.status(status).json({ success: false, message });

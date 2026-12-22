@@ -285,6 +285,24 @@ describe("Pharmacie controller", () => {
     expect(res.body).toEqual({ success: false, message: "Erreur serveur" });
   });
 
+  it("ne divulgue pas error.message même en développement", async () => {
+    const ancienEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "development";
+    ModelPharmacie.ajouterPharmacie.mockRejectedValue(
+      new Error("secret-base-de-donnees"),
+    );
+    try {
+      const res = await request(app)
+        .post("/api/pharmacie/ajouterPharmacie")
+        .send(validBody);
+      expect(res.status).toBe(500);
+      expect(res.body).toEqual({ success: false, message: "Erreur serveur" });
+      expect(JSON.stringify(res.body)).not.toContain("secret-base-de-donnees");
+    } finally {
+      process.env.NODE_ENV = ancienEnv;
+    }
+  });
+
   // 5. limits
   it("toutePharmacies: ?limits=20 transmis comme 20", async () => {
     ModelPharmacie.toutePharmacies.mockResolvedValue({ success: true, data: [] });

@@ -773,7 +773,6 @@ GROUP BY
       return {
         success: false,
         message: "Impossible d'enregistrer cette pharmacie",
-        error: error.message,
       };
     } finally {
       connexion.release();
@@ -1155,7 +1154,6 @@ GROUP BY
       return {
         success: false,
         message: "Impossible de modifier cette pharmacie",
-        error: error.message,
       };
     } finally {
       connexion.release();
@@ -1274,7 +1272,6 @@ GROUP BY
       return {
         success: false,
         message: "Erreur lors de la mise à jour",
-        error: error.message,
       };
     } finally {
       connexion.release();

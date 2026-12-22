@@ -206,10 +206,6 @@ class controllerPharmacie {
           return res.status(500).json({
             success: false,
             message: "Erreur lors de l'upload de la photo",
-            error:
-              process.env.NODE_ENV === "development"
-                ? uploadError.message
-                : undefined,
           });
         }
       } else {
@@ -259,8 +255,6 @@ class controllerPharmacie {
       return res.status(500).json({
         success: false,
         message: "Erreur serveur",
-        error:
-          process.env.NODE_ENV === "development" ? error.message : undefined,
       });
     }
   }
@@ -364,10 +358,6 @@ class controllerPharmacie {
           return res.status(500).json({
             success: false,
             message: "Erreur lors de l'upload de la photo",
-            error:
-              process.env.NODE_ENV === "development"
-                ? uploadError.message
-                : undefined,
           });
         }
       } else {
@@ -423,8 +413,6 @@ class controllerPharmacie {
       return res.status(500).json({
         success: false,
         message: "Erreur serveur",
-        error:
-          process.env.NODE_ENV === "development" ? error.message : undefined,
       });
     }
   }
@@ -471,8 +459,6 @@ class controllerPharmacie {
       return res.status(500).json({
         success: false,
         message: "Erreur serveur",
-        error:
-          process.env.NODE_ENV === "development" ? error.message : undefined,
       });
     }
   }
