@@ -106,3 +106,122 @@ Branche : `fix/prerequis-pwa`
 
 - Tout ce qui nécessite la vraie base MySQL/Cloudinary/Firebase (requêtes SQL, persistence réelle, envoi FCM réel). Les tests mockent la base, Firebase et `services/NotificationService`.
 - Validation Swagger UI manuelle non réalisée au-delà du contrôle automatique de `/api-docs` (aucun bandeau d'erreur).
+
+## Durcissement sécurité API/PWA (branche `fix/prerequis-pwa`, 2026-12-22)
+
+Plan d'action issu du point sécurité API/PWA. Aucune modification de schéma ni
+aucune migration SQL : le format JSON des routes existantes est conservé, seuls
+les cas non sécurisés sont refusés.
+
+### P0 — Contrôle d'accès et exposition
+
+- **`middleware/auth.js`** (`7d7798e`) : `verifierIdentite()` et
+  `verifierProprietairePharmacie()` sont **fail-closed** (refus 401/403 si
+  l'identité ne peut être vérifiée). L'identité est lue en priorité dans
+  `req.user` (JWT) ; les alias `code_utilisateur`/`codeUtilisateur` sont
+  collectés pour la compatibilité des clients existants. Tests :
+  `tests/auth.securite.test.js`.
+- **`POST /api/pharmacie/ajouterPharmacie`** (`2dfe48c`) : ajout de
+  `verifierIdentite("code_gerant")`. Le `code_gerant` envoyé doit correspondre
+  au porteur du JWT (401 sans jeton, 403 si un autre gérant).
+- **`POST /api/utilisateur/inscription`** (`c911409`) : whitelist des rôles
+  (`Assuré`, `Pharmacien`, `Gestionnaire de pharmacie`) ; tout rôle privilégié
+  (`Admin`/`Administrateur`) ou inconnu est refusé (`400`).
+  `estAdmin()` est insensible à la casse (`Admin`/`admin`/`Administrateur`).
+  Tests : `tests/inscription.test.js`.
+- **`PUT /api/utilisateur/envoyerFCMT`** : identité issue de `req.user`
+  uniquement (le `code_utilisateur` du body ne peut plus usurper un autre
+  compte) ; middleware fail-closed. Inchangé pour un client qui envoie son JWT
+  et son `fcm_token`.
+- **PWA exposée** (voir dépôt PWA `62ef05e` et `23b34c5`) : routeur/`.htaccess`
+  bloquent `.git`, dotfiles, `config/`, `scripts/`, `tests/`, `node_modules/`,
+  `.md/.sql/.log`, `router.php`, `Dockerfile`, `package*.json` ; scripts PHP
+  gardés en CLI ; `.dockerignore` ajouté.
+- **`AUTH_STRICT_MODE`** (`6b7dd31`) : `false` est ignoré quand
+  `NODE_ENV=production` (`estModeStrict()`). En production, toute route non
+  publique exige un JWT valide même si la variable vaut `false`. Le `.env`
+  local de développement est passé à `AUTH_STRICT_MODE=true` (fichier ignoré,
+  non commité).
+
+### P1 — Transport, sessions, entrées et réponses
+
+- **MySQL** (`2773245`) : `config/db_config.js` active TLS avec vérification
+  du certificat serveur (`rejectUnauthorized: true`, TLS ≥ 1.2). En production
+  TLS est **toujours** actif ; en développement, `MYSQL_SSL=true` l'active.
+  `MYSQL_SSL_CA` permet un certificat d'autorité privée.
+  `multipleStatements: false`. `MYSQL_PASSWORD` est prioritaire sur
+  `MYSQL_ROOT_PASSWORD` (repli de compatibilité). Utiliser un utilisateur MySQL
+  dédié limité à la base. Tests : `tests/db_config.test.js`.
+- **Proxy et rate-limit** (`7d1b887`) : `TRUST_PROXY` configure
+  `app.set("trust proxy", ...)`. L'exemption locale (`127.0.0.1`/`::1`) du
+  rate-limit global n'existe qu'hors production ; en production toutes les IP
+  sont limitées. Le limiteur de connexion (10 tentatives / 15 min) reste actif
+  partout.
+- **Révocation du refresh token** (`ab059f8`) : nouvelle route
+  **`POST /api/utilisateur/deconnexion`** (publique) qui révoque le refresh
+  token fourni dans le body (`refresh_token`/`refreshToken`) ou l'en-tête
+  `Authorization: Bearer ...`. Révocation en mémoire par empreinte SHA-256 +
+  `jti` (Map), sans changement de schéma. Les refresh tokens révoqués expirant
+  naturellement sont purgés ; la liste est perdue au redémarrage du processus.
+  Aucune rotation obligatoire à chaque renouvellement (compatibilité clients
+  déployés). Tests : `tests/refresh.test.js`.
+- **PIN / bcrypt** (`1e75b1f`) : validation serveur `/^\d{4,6}$/` à
+  l'inscription ; hachage bcrypt coût 10. Un ancien PIN en clair est accepté
+  **une seule fois** à la connexion si la migration bcrypt immediatement
+  réussit ; sinon connexion refusée. Échecs de connexion uniformisés en
+  `Identifiants incorrects. Vérifiez votre numéro et votre code PIN.` (compte
+  inexistant, PIN faux, type inconnu). Correction du JWT de connexion :
+  `type_utilisateur` contient bien le libellé (`libelle_type_utilisateur`) et
+  non plus un id. Tests : `tests/connexion.test.js`, `tests/inscription.test.js`.
+- **Réponses d'erreur** (`2c2589f`) : plus aucun champ `error`/`error.message`
+  dans les réponses HTTP, y compris en développement :
+  - `models/pharmacie.js` : 3 champs `error: error.message` supprimés ;
+  - `controllers/controller.pharmacie.js` : 5 réponses d'erreur nettoyées
+    (upload et 500 génériques) ;
+  - `middleware/erreurs.js` : les 4xx renvoient le message générique
+    `Requête invalide` (les erreurs d'upload utilisateur passent par
+    `gestErrUpload`), les 5xx `Erreur serveur` ; aucune pile d'appels.
+  Tests : `tests/erreurs.test.js`, `tests/pharmacie.test.js`.
+- **Journaux** (`829508b`) : suppression des `console.log/error` de debug
+  (contrôleurs/modèles/services/middleware upload), qui pouvaient contenir
+  fichiers, réponses modèle ou piles d'appels ; les journaux HTTP ne
+  contiennent plus la chaîne de requête (`req.originalUrl.split("?")[0]`) ;
+  les numéros de téléphone et coordonnées ne sont plus journalisés (les
+  journaux utilisent les codes pseudonymes `code_utilisateur`).
+
+### P2 — PWA, Docker, cache
+
+- PWA `23b34c5` : CSP stricte via balise meta `gopharma-config` (plus de script
+  inline), en-têtes de sécurité, Leaflet 1.9.4 auto-hébergé, surcharge locale
+  `config/app.local.php` ignorée par git (secrets sortis de `config/app.php`),
+  cache SW `gopharma-v14`.
+- PWA `3133ee6` : purge du cache `gopharma-data-v1` et message
+  `PURGE_DATA_CACHE` au service worker à la déconnexion ; cache SW
+  `gopharma-v15`.
+- PWA `314f010` : Dockerfile multi-étapes (`node:20-alpine` → `php:8.2-cli`),
+  `npm ci`, utilisateur non root `www-data`, `.dockerignore`.
+
+### Changements cassants / points d'attention clients
+
+| Route / réglage | Changement |
+|---|---|
+| Toutes les routes protégées en production | `AUTH_STRICT_MODE=false` ignoré : un JWT valide est obligatoire (401 sinon). |
+| `POST /api/pharmacie/ajouterPharmacie` | `code_gerant` doit correspondre à l'utilisateur du JWT ; un client qui n'envoyait que `code_gerant` sans jeton reçoit 401. |
+| `PUT /api/utilisateur/envoyerFCMT` | Identité tirée du JWT ; ne plus compter sur le `code_utilisateur` du body seul. |
+| `POST /api/utilisateur/inscription` | Seuls `Assuré`, `Pharmacien`, `Gestionnaire de pharmacie` sont acceptés ; PIN de 4 à 6 chiffres obligatoire. |
+| `POST /api/utilisateur/connexion` | Message d'échec générique unique ; un compte avec PIN en clair n'est accepté qu'une fois si la migration bcrypt réussit. |
+| `POST /api/utilisateur/deconnexion` | **Nouvelle route** (200 même sans jeton/refresh) pour révoquer le refresh token ; le client PWA l'appelle au mieux avant de vider sa session. |
+| Réponses d'erreur | Plus de champ `error` ni de `error.message`, même en développement (message générique). |
+| MySQL en production | TLS vérifié obligatoire (le serveur MySQL doit le supporter ; sinon fournir `MYSQL_SSL_CA`). `multipleStatements` désactivé. |
+| `TRUST_PROXY` | À définir derrière Railway/Nginx (ex. `1`) pour que rate-limit et IP soient corrects. |
+| `POST /api/recoverPassword` | Déjà `501` (inchangé). |
+
+### Tests
+
+- Suite complète API : `npm.cmd test -- --runInBand` → **14 suites, 117 tests OK**.
+- Suites ajoutées/étendues : `tests/auth.securite.test.js`,
+  `tests/db_config.test.js`, `tests/connexion.test.js`,
+  `tests/inscription.test.js`, `tests/erreurs.test.js`,
+  `tests/refresh.test.js`, `tests/pharmacie.test.js`.
+- Aucune connexion réelle MySQL/Firebase/Cloudinary utilisée par les tests
+  (mocks/variables factices).
