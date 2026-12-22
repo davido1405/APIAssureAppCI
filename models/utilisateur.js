@@ -90,7 +90,7 @@ class utilisateur {
       const existe = requ1[0][0];
       if (existe) {
         logger.info(
-          `Un compte existe déjà pour ce numéro. numéro: ${numeroUtilisateur}`,
+          `Un compte existe déjà pour ce numéro.`,
         );
         await connexion.rollback();
         return {
@@ -117,7 +117,7 @@ class utilisateur {
       }
 
       logger.debug(
-        `Récupération de l'id_assurance... assurance: ${assuranceUtilisateur}`,
+        `Récupération de l'id_assurance...`,
       );
       //Récupérer l'id_assurance
       const requ2 = await connexion.query(
@@ -232,7 +232,6 @@ class utilisateur {
     } catch (error) {
       await connexion.rollback();
       logger.error(`Erreur lors de l'inscription => erreur: ${error.message}`);
-      console.error(error);
       return {
         success: false,
         message: "Inscription de l'utilisateur impossible",
@@ -263,7 +262,7 @@ class utilisateur {
       const utilisateur = requete[0][0];
       if (!utilisateur) {
         logger.info(
-          `Aucun utilisateur n'existe pour ce numéro: ${numeroUtilisateur}`,
+          `Aucun utilisateur n'existe pour ce numéro.`,
         );
         return {
           success: false,
@@ -327,7 +326,7 @@ class utilisateur {
         }
       }
 
-      logger.info(`Génération du JWT... => utilisateur: ${numeroUtilisateur}`);
+      logger.info(`Génération du JWT... => utilisateur: ${utilisateur.code_utilisateur}`);
 
       let messageLog;
       //Juste pour les tests
@@ -345,11 +344,11 @@ class utilisateur {
 
       if (jwt_tokens && refresh_token) {
         logger.info(
-          `JWT généré avec succes pour utilisateur: ${numeroUtilisateur}`,
+          `JWT généré avec succes pour utilisateur: ${utilisateur.code_utilisateur}`,
         );
       } else {
         logger.info(
-          `Echec génération JWT pour utilisateur: ${numeroUtilisateur}`,
+          `Echec génération JWT pour utilisateur: ${utilisateur.code_utilisateur}`,
         );
         return {
           success: false,
@@ -357,7 +356,7 @@ class utilisateur {
         };
       }
 
-      logger.info(`Connexion reussi => utilisateur: ${numeroUtilisateur}`);
+      logger.info(`Connexion reussi => utilisateur: ${utilisateur.code_utilisateur}`);
 
       connexion.release();
       return {
@@ -379,7 +378,7 @@ class utilisateur {
       };
     } catch (error) {
       logger.error(
-        `Echec de connexion => uilisateur: ${numeroUtilisateur} erreur: ${error.message}`,
+        `Echec de connexion => utilisateur: ${numeroUtilisateur ? "[masqué]" : "[vide]"} erreur: ${error.message}`,
       );
       connexion.release();
       return {
@@ -455,7 +454,6 @@ class utilisateur {
         `Erreur lors de la récupération du profil => utilisateur: ${code_utilisateur} erreur: ${error.message}`,
       );
       connexion.release();
-      console.log(error);
     } finally {
       connexion.release();
     }
@@ -601,7 +599,6 @@ class utilisateur {
       logger.error(
         `Erreur lors de l'ajout de l'assurance pour utilisateur: ${codeUtilisateur} erreur: ${error.message}`,
       );
-      console.log(error);
       return {
         success: false,
         message:
@@ -616,7 +613,7 @@ class utilisateur {
   static async envoyerLocalisation(code_utilisateur, latitude, longitude) {
     const connexion = await dataBase.getConnection();
     logger.info(
-      `Envoi de la localisation pour utilisateur: ${code_utilisateur} coordonnées:[latitude: ${latitude},longitude: ${longitude}]`,
+      `Envoi de la localisation pour utilisateur: ${code_utilisateur}`,
     );
     try {
       await connexion.beginTransaction();
@@ -659,7 +656,6 @@ class utilisateur {
       logger.error(
         `Erreur lors de l'envoie des coordonnées utilisateur. Erreur: ${error.message}`,
       );
-      console.log(error);
       return {
         success: false,
         message: "Impossible d'envoyer la position de l'utilisateur",

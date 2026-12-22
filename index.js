@@ -87,7 +87,7 @@ app.use((req, res, next) => {
   res.on("finish", () => {
     const tempsExecution = Date.now() - debut;
     logger.http(
-      `methode: ${req.method} route: ${req.originalUrl} origine: ${req.hostname} statusRequete: ${res.statusCode} tempsExecution: ${tempsExecution}ms`,
+      `methode: ${req.method} route: ${String(req.originalUrl || "").split("?")[0]} origine: ${req.hostname} statusRequete: ${res.statusCode} tempsExecution: ${tempsExecution}ms`,
     );
   });
 

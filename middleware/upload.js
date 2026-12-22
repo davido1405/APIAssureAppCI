@@ -7,9 +7,6 @@ const storage = multer.memoryStorage();
 
 // ✅ FileFilter corrigé pour accepter les images même avec mimetype générique
 const fileFilter = (req, file, cb) => {
-  console.log("=== FileFilter ===");
-  console.log("Filename:", file.originalname);
-  console.log("Mimetype:", file.mimetype);
 
   // ✅ Vérifier l'extension du fichier
   const allowedExtensions = /jpeg|jpg|png|gif|webp|bmp/;
@@ -24,10 +21,8 @@ const fileFilter = (req, file, cb) => {
 
   // ✅ Accepter si l'extension est valide OU si c'est une image
   if (extname || mimetype) {
-    console.log("✅ Fichier accepté");
     return cb(null, true);
   } else {
-    console.log("❌ Fichier rejeté");
     // Erreur marquée pour pouvoir être interceptée proprement (400 JSON)
     // par le middleware d'erreurs dédié aux uploads, au lieu de remonter en 500.
     const erreur = new Error(
@@ -81,7 +76,6 @@ function contenuEstImage(buffer) {
 function verifierContenuImage(req, res, next) {
   if (!req.file) return next(); // absence de fichier : gérée par le contrôleur
   if (!contenuEstImage(req.file.buffer)) {
-    console.log("❌ Contenu non-image (signature invalide)");
     const erreur = new Error(
       "Le fichier envoyé n'est pas une image valide (contenu non reconnu)",
     );

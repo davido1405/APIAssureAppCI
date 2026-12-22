@@ -107,7 +107,6 @@ GROUP BY
       logger.error(
         `Erreur lors de la récupération du profil de la pharmacie associé au gérant: ${code_gerant}`,
       );
-      console.log(error);
       return {
         success: false,
         message: "Impossible de récupérer le profil de la pharmacie",
@@ -183,7 +182,6 @@ GROUP BY
         `Erreur lors de l'ajout des assurances acceptées par pharmacie: ${codePharmacie}`,
       );
       await connexion.rollback();
-      console.log(error);
       return {
         success: false,
         message:
@@ -245,7 +243,7 @@ GROUP BY
       const Resultatpharmacies = requete[0];
       let pharmacieFiltre = Resultatpharmacies;
 
-      logger.debug(`Filtrage par adresse... adresse: ${adresse_utilisateur}`);
+      logger.debug(`Filtrage par adresse...`);
       if (adresse_utilisateur) {
         pharmacieFiltre = pharmacieFiltre.filter((pharmacie) => {
           return pharmacie.adresse_fournit
@@ -287,7 +285,6 @@ GROUP BY
       logger.error(
         `Erreur récupération des pharmacies... erreur: ${error.message}`,
       );
-      console.log(error);
       return {
         success: false,
         message:
@@ -403,7 +400,6 @@ GROUP BY
       logger.error(
         `Erreur lors de la recherche de pharmacie erreur: ${error.message}`,
       );
-      console.log(error);
       return {
         success: false,
         message:
@@ -431,20 +427,6 @@ GROUP BY
   ) {
     const connexion = await dataBase.getConnection();
 
-    console.log("=== MODÈLE: PARAMÈTRES REÇUS ===");
-    console.log("code_gerant:", code_gerant);
-    console.log("nom_pharmacie:", nom_pharmacie);
-    console.log("photo_pharmacie:", photo_pharmacie);
-    console.log("numero_pharmacie:", numero_pharmacie);
-    console.log("horaires_en_semaine:", horaires_en_semaine);
-    console.log("horaires_samedi:", horaires_samedi);
-    console.log("horaires_dimanche,:", horaires_dimanche);
-    console.log("latitude:", latitude, "| Type:", typeof latitude);
-    console.log("longitude:", longitude, "| Type:", typeof longitude);
-    console.log("ville_pharmacie:", ville_pharmacie);
-    console.log("adresse_fournit:", adresse_fournit);
-    console.log("email_pharmacie:", email_pharmacie);
-    console.log("liste_assurance_accepte:", liste_assurance_accepte);
 
     // ✅ Validation : la photo et l'email sont facultatifs (inscription en
     //    plusieurs étapes). Seuls les champs indispensables à l'identification
@@ -496,7 +478,6 @@ GROUP BY
       };
     }
 
-    console.log("✅ VALIDATION RÉUSSIE");
 
     // ✅ Validation email (uniquement s'il est fourni)
     if (email_pharmacie) {
@@ -529,7 +510,6 @@ GROUP BY
     await connexion.beginTransaction();
 
     try {
-      console.log("✅ Transaction démarrée");
       logger.debug(`Ajout de la pharmacie...`);
 
       logger.debug(
@@ -553,7 +533,6 @@ GROUP BY
         };
       }
 
-      console.log("✅ Utilisateur trouvé");
 
       logger.debug(`Vérification s'il ne gère pas déjà une pharmacie...`);
       // Vérifier que l'utilisateur n'est pas déjà gérant
@@ -592,14 +571,12 @@ GROUP BY
       }
       logger.debug(`Vérification de doublon ok ✅`);
 
-      console.log("✅ Vérifications passées");
 
       logger.debug(`Génération du code_pharmacie...`);
       // Générer le code pharmacie
       const code_pharma = this.genererCodePharmacie();
 
       logger.debug(`Code_pharmacie généré code_pharmacie: ${code_pharma}`);
-      console.log("✅ Code pharmacie généré:", code_pharma);
 
       logger.debug(`Enregistrement de la pharmacie...`);
 
@@ -638,7 +615,6 @@ GROUP BY
 
       logger.debug(`Horaires enregistrées`);
 
-      console.log("✅ Pharmacie insérée");
 
       logger.debug(`Vérification existance de la ville`);
       // Récupérer l'id_ville
@@ -651,7 +627,6 @@ GROUP BY
       if (verifVille.length > 0) {
         logger.debug(`La ville existe déjà`);
         id_ville = verifVille[0].id_ville;
-        console.log("✅ Ville trouvée:", id_ville);
       } else {
         logger.debug(`La ville n'existe pas. Ajout...`);
         const [ajouterVille] = await connexion.query(
@@ -660,7 +635,6 @@ GROUP BY
         );
         id_ville = ajouterVille.insertId;
         logger.debug(`Ville ajoutée avec succès ! id_ville: ${id_ville}`);
-        console.log("✅ Ville créée:", id_ville);
       }
 
       logger.debug(`Association de la ville à la pharmacie...`);
@@ -672,7 +646,6 @@ GROUP BY
         [code_pharma, latitude, longitude, adresse_fournit, id_ville],
       );
 
-      console.log("✅ Adresse insérée");
       logger.debug(
         `Association de la ville à la pharmacie effectuée avec succès !`,
       );
@@ -685,7 +658,6 @@ GROUP BY
         [resultAdresse.insertId, code_pharma],
       );
 
-      console.log("✅ id_adresse mise à jour");
 
       let i = 0;
       // Ajouter les assurances acceptées
@@ -710,7 +682,6 @@ GROUP BY
           );
           id_assurance = resultAssurance.insertId;
           logger.debug(`Assurance ajoutée avec succès !`);
-          console.log("✅ Assurance ajoutée:", nomAssurance);
           i += 1;
         }
 
@@ -721,7 +692,6 @@ GROUP BY
       }
       logger.debug(`${i} nouvelles assurances ajoutée au système`);
 
-      console.log("✅ Assurances ajoutées:", liste_assurance_accepte.length);
 
       logger.debug(
         `Enregistrement de l'utilisateur dans la table des gérants...`,
@@ -733,7 +703,6 @@ GROUP BY
       );
 
       logger.debug(`Utilisateur ajouté avec succès!`);
-      console.log("✅ Gérant enregistré");
 
       logger.debug(`Mise à jour du type utilisateur dans la table utilisateur`);
       // Mettre à jour le type utilisateur
@@ -746,11 +715,9 @@ GROUP BY
         `Type utilisateur mis à jour pour utilisateur: ${code_gerant}`,
       );
 
-      console.log("✅ Type utilisateur mis à jour");
 
       // Valider toutes les opérations
       await connexion.commit();
-      console.log("✅ Transaction validée");
       logger.debug(
         `Fin de toutes les transactions. Pharmacie ajoutée avec succès !`,
       );
@@ -768,15 +735,12 @@ GROUP BY
         `Erreur lors de l'ajout de la pharmacie. Erreur: ${error.message}`,
       );
       await connexion.rollback();
-      console.error("❌ Erreur transaction:", error);
-      console.error("Stack:", error.stack);
       return {
         success: false,
         message: "Impossible d'enregistrer cette pharmacie",
       };
     } finally {
       connexion.release();
-      console.log("✅ Connexion relâchée");
     }
   }
 
@@ -800,20 +764,6 @@ GROUP BY
 
     logger.debug(`Mise à jour du profil de la pharmacie...`);
 
-    console.log("=== MODÈLE: MODIFICATION PHARMACIE ===");
-    console.log("code_pharmacie:", code_pharmacie);
-    console.log("nom_pharmacie:", nom_pharmacie);
-    console.log("photo_pharmacie:", photo_pharmacie);
-    console.log("numero_pharmacie:", numero_pharmacie);
-    console.log("horaires_en_semaine:", horaires_en_semaine);
-    console.log("horaires_samedi:", horaires_samedi);
-    console.log("horaires_dimanche,:", horaires_dimanche);
-    console.log("latitude:", latitude, "| Type:", typeof latitude);
-    console.log("longitude:", longitude, "| Type:", typeof longitude);
-    console.log("ville_pharmacie:", ville_pharmacie);
-    console.log("adresse_fournit:", adresse_fournit);
-    console.log("email_pharmacie:", email_pharmacie);
-    console.log("liste_assurance_accepte:", liste_assurance_accepte);
 
     // ✅ Validation du code pharmacie (obligatoire)
     if (!code_pharmacie) {
@@ -831,7 +781,7 @@ GROUP BY
       const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       if (!emailRegex.test(email_pharmacie)) {
         logger.debug(
-          `Format de l'email fournit incorrecte email: ${email_pharmacie}`,
+          `Format de l'email fourni incorrect`,
         );
         connexion.release();
         return {
@@ -876,7 +826,6 @@ GROUP BY
     await connexion.beginTransaction();
 
     try {
-      console.log("✅ Transaction démarrée");
 
       logger.debug(`Verifier que la pharmacie existe déjà`);
 
@@ -896,7 +845,6 @@ GROUP BY
         };
       }
 
-      console.log("✅ Pharmacie trouvée");
 
       const pharmacieActuelle = rowsPharmacie[0];
 
@@ -955,11 +903,8 @@ GROUP BY
         WHERE code_pharmacie = ?
       `;
 
-        console.log("Update query pharmacie:", updateQueryPharmacie);
-        console.log("Values:", updateValuesPharmacie);
 
         await connexion.query(updateQueryPharmacie, updateValuesPharmacie);
-        console.log("✅ Table pharmacie mise à jour");
       }
 
       //Mise à jour horaires pharmacie
@@ -1022,7 +967,6 @@ GROUP BY
             let id_ville;
             if (verifVille.length > 0) {
               id_ville = verifVille[0].id_ville;
-              console.log("✅ Ville trouvée:", id_ville);
 
               logger.debug(`Nouvelle ville existe déjà dans la BD`);
             } else {
@@ -1032,7 +976,6 @@ GROUP BY
                 [ville_pharmacie],
               );
               id_ville = ajouterVille.insertId;
-              console.log("✅ Ville créée:", id_ville);
 
               logger.debug(`Nouvelle ville ajoutée avec succès !`);
             }
@@ -1050,20 +993,15 @@ GROUP BY
             WHERE id_adresse = ?
           `;
 
-            console.log("Update query adresse:", updateQueryAdresse);
-            console.log("Values:", updateValuesAdresse);
 
             await connexion.query(updateQueryAdresse, updateValuesAdresse);
-            console.log("✅ Adresse mise à jour");
           }
         } else {
-          console.log("⚠️ Pas d'adresse existante");
         }
       }
 
       // ✅ 3. MISE À JOUR ASSURANCES
       if (liste_assurance_accepte && Array.isArray(liste_assurance_accepte)) {
-        console.log("=== MISE À JOUR ASSURANCES ===");
 
         logger.debug(`Mise à jour des nouvelles assurances acceptées...`);
 
@@ -1077,7 +1015,6 @@ GROUP BY
         );
 
         logger.debug(`Ancienne assurances supprimées avec succès !`);
-        console.log("✅ Anciennes assurances supprimées");
 
         logger.debug(`Ajout des nouvelles assurances...`);
         let i = 0;
@@ -1130,7 +1067,6 @@ GROUP BY
 
       // ✅ Valider la transaction
       await connexion.commit();
-      console.log("✅ Transaction validée");
       logger.debug(
         `Mise à jour profil pharmacie éffectuée avec succès  pour pharmacie: ${code_pharmacie}`,
       );
@@ -1149,15 +1085,12 @@ GROUP BY
         `Erreur lors de la mise à jour du profil de la pharmacie ${code_pharmacie}`,
       );
       await connexion.rollback();
-      console.error("❌ Erreur transaction:", error);
-      console.error("Stack:", error.stack);
       return {
         success: false,
         message: "Impossible de modifier cette pharmacie",
       };
     } finally {
       connexion.release();
-      console.log("✅ Connexion relâchée");
     }
   }
 
@@ -1268,7 +1201,6 @@ GROUP BY
       logger.error(
         `Erreur lors de la mise à jour du statut de garde erreur: ${error.message}`,
       );
-      console.error("❌ Erreur mettreAJourStatutGarde:", error);
       return {
         success: false,
         message: "Erreur lors de la mise à jour",

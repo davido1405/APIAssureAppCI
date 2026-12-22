@@ -79,7 +79,6 @@ class controllerPharmacie {
   //Ajouter une pharmacie
   static async ajouterPharmacie(req, res) {
     try {
-      console.log("=== DONNÉES REÇUES ===");
       logger.debug(`Corps et fichier reçus (clés): ${Object.keys(req.body || {}).join(",")} ; fichier: ${req.file ? req.file.size + " octets" : "aucun"}`);
 
       const {
@@ -161,9 +160,7 @@ class controllerPharmacie {
       ) {
         try {
           assurances = JSON.parse(liste_assurance_accepte);
-          console.log("✅ Assurances parsées:", assurances);
         } catch (e) {
-          console.error("❌ Erreur parsing assurances:", e);
           return res.status(400).json({
             success: false,
             message: "Format des assurances invalide",
@@ -187,7 +184,6 @@ class controllerPharmacie {
         );
         try {
           const fileName = `PHARM-${Date.now()}-${code_gerant}`;
-          console.log("📤 Upload vers Cloudinary...");
 
           const uploadResult = await ImageManagement.uploadFromBuffer(
             req.file.buffer,
@@ -202,14 +198,12 @@ class controllerPharmacie {
           logger.warn(
             `Echec uploading photo => pharmacie: ${nom_pharmacie} cause: ${uploadError.message}`,
           );
-          console.error("❌ Erreur upload Cloudinary:", uploadError);
           return res.status(500).json({
             success: false,
             message: "Erreur lors de l'upload de la photo",
           });
         }
       } else {
-        console.log("⚠️ Aucune photo fournie ou buffer manquant");
       }
 
       // ✅ Horaires : « Fermée » par défaut si non renseignés
@@ -217,17 +211,9 @@ class controllerPharmacie {
       const horaireSamedi = horaires_samedi || "Fermée";
       const horaireDimanche = horaires_dimanche || "Fermée";
 
-      console.log("=== COORDONNÉES ===");
-      console.log("Latitude:", latitude);
-      console.log("Longitude:", longitude);
 
-      console.log("=== AVANT APPEL MODÈLE ===");
-      console.log("photo_pharmacie:", photo_pharmacie);
-      console.log("latitude:", latitude);
-      console.log("longitude:", longitude);
 
       // ✅ Appeler le modèle
-      console.log("=== APPEL MODÈLE ===");
       const reponse = await modelPharmacie.ajouterPharmacie(
         code_gerant,
         nom_pharmacie,
@@ -244,8 +230,6 @@ class controllerPharmacie {
         assurances,
       );
 
-      console.log("=== RÉPONSE MODÈLE ===");
-      console.log(reponse);
 
       return res.status(reponse.success ? 201 : 400).json(reponse);
     } catch (error) {
@@ -263,7 +247,6 @@ class controllerPharmacie {
 
   static async modifierPharmacie(req, res) {
     try {
-      console.log("=== MODIFICATION PHARMACIE ===");
       logger.debug(`Corps et fichier reçus (clés): ${Object.keys(req.body || {}).join(",")} ; fichier: ${req.file ? req.file.size + " octets" : "aucun"}`);
 
       const {
@@ -324,9 +307,7 @@ class controllerPharmacie {
       if (liste_assurance_accepte) {
         try {
           assurances = JSON.parse(liste_assurance_accepte);
-          console.log("✅ Assurances parsées:", assurances);
         } catch (e) {
-          console.error("❌ Erreur parsing assurances:", e);
           return res.status(400).json({
             success: false,
             message: "Format des assurances invalide",
@@ -344,7 +325,6 @@ class controllerPharmacie {
       if (req.file && req.file.buffer) {
         try {
           const fileName = `PHARM-${Date.now()}-${code_pharmacie}`;
-          console.log("📤 Upload vers Cloudinary...");
 
           const uploadResult = await ImageManagement.uploadFromBuffer(
             req.file.buffer,
@@ -352,23 +332,16 @@ class controllerPharmacie {
           );
 
           photo_pharmacie = uploadResult.secure_url;
-          console.log("✅ Photo uploadée:", photo_pharmacie);
         } catch (uploadError) {
-          console.error("❌ Erreur upload Cloudinary:", uploadError);
           return res.status(500).json({
             success: false,
             message: "Erreur lors de l'upload de la photo",
           });
         }
       } else {
-        console.log("⚠️ Aucune nouvelle photo fournie");
       }
 
-      console.log("=== COORDONNÉES ===");
-      console.log("Latitude:", latitude);
-      console.log("Longitude:", longitude);
 
-      console.log("=== AVANT APPEL MODÈLE ===");
 
       const debut = Date.now();
       logger.info(
@@ -391,8 +364,6 @@ class controllerPharmacie {
         assurances, // Peut être null
       );
 
-      console.log("=== RÉPONSE MODÈLE ===");
-      console.log(reponse);
 
       const duree = Date.now() - debut;
 
@@ -423,7 +394,6 @@ class controllerPharmacie {
     try {
       const { code_pharmacie, est_de_garde } = req.body;
 
-      console.log("=== CONTROLLER: STATUT GARDE ===");
       logger.debug(`Corps reçu (clés): ${Object.keys(req.body || {}).join(",")}`);
 
       // ✅ Validation
@@ -447,7 +417,6 @@ class controllerPharmacie {
         est_de_garde,
       );
 
-      console.log("Résultat modèle:", resultat);
 
       // ✅ IMPORTANT : Retourner la réponse au client
       const statusCode = resultat.success ? 200 : 400;
