@@ -1,7 +1,23 @@
+const crypto = require("crypto");
 const dataBase = require("../config/db_config.js");
 const logger = require("../logger.js");
 const jwt = require("../config/jwt_manager.js");
 const bcrypt = require("bcrypt");
+
+const MESSAGE_ECHEC_CONNEXION =
+  "Identifiants incorrects. Vérifiez votre numéro et votre code PIN.";
+
+function comparerEnTempsConstant(valeurA, valeurB) {
+  const a = Buffer.from(String(valeurA));
+  const b = Buffer.from(String(valeurB));
+  if (a.length !== b.length) {
+    // Comparaison factice pour limiter les fuites de longueur par timing.
+    crypto.timingSafeEqual(a, a);
+    return false;
+  }
+  return crypto.timingSafeEqual(a, b);
+}
+
 class utilisateur {
   // Seuls ces rôles peuvent être choisis par un visiteur non authentifié.
   // Tout rôle privilégié (Admin/Administrateur) est refusé à l'inscription.
@@ -53,6 +69,14 @@ class utilisateur {
       };
     }
     type_utilisateur = typeDemande;
+    const pinTexte = String(codePinUtilisateur ?? "");
+    if (!/^\d{4,6}$/.test(pinTexte)) {
+      logger.warn("Tentative d'inscription avec un code PIN invalide");
+      return {
+        success: false,
+        message: "Le code PIN doit comporter entre 4 et 6 chiffres.",
+      };
+    }
     const connexion = await dataBase.getConnection();
     logger.info(`Inscription utilisateur...`);
     await connexion.beginTransaction();
@@ -121,7 +145,7 @@ class utilisateur {
           nomUtilisateur,
           prenomUtilisateur,
           numeroUtilisateur,
-          bcrypt.hashSync(codePinUtilisateur, 10),
+          bcrypt.hashSync(pinTexte, 10),
           type,
           idAssurance,
         ],
@@ -228,6 +252,7 @@ class utilisateur {
       };
     }
 
+    const pinTexte = String(codePinUtilisateur);
     //Initialisation connexion BD
     const connexion = await dataBase.getConnection();
     try {
@@ -242,8 +267,7 @@ class utilisateur {
         );
         return {
           success: false,
-          message:
-            "Aucun compte n'existe pour ce numéro. Veuillez vous inscrire ! Merci",
+          message: MESSAGE_ECHEC_CONNEXION,
         };
       }
       let pinValide = false;
@@ -256,36 +280,39 @@ class utilisateur {
 
       if (estHashBcrypt) {
         // Comparaison bcrypt
-        pinValide = bcrypt.compareSync(
-          codePinUtilisateur,
-          utilisateur.password_hash,
-        );
+        pinValide = bcrypt.compareSync(pinTexte, utilisateur.password_hash);
       } else {
-        // Migration : comparaison en clair pour les anciens comptes
-        pinValide = utilisateur.password_hash === codePinUtilisateur;
+        // Ancien format en clair : accepté une seule fois, à condition que
+        // la migration vers bcrypt réussisse immédiatement (ci-dessous).
+        pinValide =
+          typeof utilisateur.password_hash === "string" &&
+          comparerEnTempsConstant(utilisateur.password_hash, pinTexte);
         if (pinValide) {
           doitMigrer = true;
         }
       }
 
       if (!pinValide) {
-        logger.info(
-          `Code pin erroné lors de la connexion => numéro: ${numeroUtilisateur}`,
-        );
+        logger.info("Échec de connexion : identifiants invalides");
         return {
           success: false,
-          message: "Veuillez vérifier votre mot de passe. Merci",
+          message: MESSAGE_ECHEC_CONNEXION,
         };
       }
 
-      // Migration : hacher le PIN en clair et mettre à jour en base
+      // Migration obligatoire : aucun compte ne doit continuer à se connecter
+      // avec un PIN stocké en clair. Si l'écriture échoue, la connexion est
+      // refusée avec le message générique.
       if (doitMigrer) {
         try {
-          const nouveauHash = bcrypt.hashSync(codePinUtilisateur, 10);
-          await connexion.query(
+          const nouveauHash = bcrypt.hashSync(pinTexte, 10);
+          const [resultatMigration] = await connexion.query(
             "UPDATE utilisateurs SET password_hash = ? WHERE code_utilisateur = ?",
             [nouveauHash, utilisateur.code_utilisateur],
           );
+          if (!resultatMigration || resultatMigration.affectedRows !== 1) {
+            throw new Error("mise à jour du hash non appliquée");
+          }
           logger.info(
             `PIN migré vers bcrypt pour l'utilisateur ${utilisateur.code_utilisateur}`,
           );
@@ -293,7 +320,10 @@ class utilisateur {
           logger.error(
             `Erreur lors de la migration du PIN bcrypt : ${errMigration.message}`,
           );
-          // On ne bloque pas la connexion si la migration échoue
+          return {
+            success: false,
+            message: MESSAGE_ECHEC_CONNEXION,
+          };
         }
       }
 
@@ -301,14 +331,15 @@ class utilisateur {
 
       let messageLog;
       //Juste pour les tests
+      const typeUtilisateur = utilisateur.libelle_type_utilisateur;
       const jwt_tokens = jwt.generateurJWT(
         utilisateur.code_utilisateur,
-        utilisateur.type_utilisateur,
+        typeUtilisateur,
         utilisateur.numeros_utilisateur,
       );
       const refresh_token = jwt.generateurRefreshToken(
         utilisateur.code_utilisateur,
-        utilisateur.type_utilisateur,
+        typeUtilisateur,
         utilisateur.numeros_utilisateur,
       );
 

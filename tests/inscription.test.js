@@ -34,6 +34,28 @@ describe("Inscription - contrôle du type d'utilisateur", () => {
     },
   );
 
+  it.each(["12", "1234567", "abcd", "", "12a4"])(
+    "refuse le code PIN invalide %p sans ouvrir de connexion",
+    async (pin) => {
+      const reponse = await Utilisateur.inscription(
+        "Nom",
+        "Prenom",
+        "+2250700000000",
+        pin,
+        "Gestionnaire de pharmacie",
+        "Aucune assurance",
+        "Abidjan",
+        "Adresse",
+      );
+
+      expect(reponse.success).toBe(false);
+      expect(reponse.message).toBe(
+        "Le code PIN doit comporter entre 4 et 6 chiffres.",
+      );
+      expect(dataBase.getConnection).not.toHaveBeenCalled();
+    },
+  );
+
   it("autorise les rôles publics prévus", () => {
     expect(Utilisateur.TYPES_INSCRIPTION_AUTORISES).toEqual(
       expect.arrayContaining([
