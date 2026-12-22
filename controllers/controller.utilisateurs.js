@@ -1,5 +1,6 @@
 const express = require("express");
 const modelUtilisateur = require("../models/utilisateur");
+const modelJwt = require("../config/jwt_manager");
 const logger = require("../logger");
 
 class controllerUtilisateur {
@@ -41,6 +42,34 @@ class controllerUtilisateur {
       logger.error(
         `Erreur controller.utilisateurs => connexion erreur: ${error.message}`,
       );
+    }
+  }
+
+  //Déconnexion : révoque le refresh token fourni
+  static async deconnexion(req, res) {
+    try {
+      const corps = req.body || {};
+      let refreshToken = corps.refresh_token || corps.refreshToken || null;
+      if (!refreshToken && typeof req.headers.authorization === "string") {
+        const [schema, valeur] = req.headers.authorization.split(" ");
+        if (schema === "Bearer" && valeur) refreshToken = valeur;
+      }
+
+      if (refreshToken) {
+        modelJwt.revoquerRefreshToken(refreshToken);
+      }
+      return res.status(200).json({
+        success: true,
+        message: "Déconnexion effectuée",
+      });
+    } catch (error) {
+      logger.error(
+        `Erreur controller.utilisateurs => deconnexion erreur: ${error.message}`,
+      );
+      return res.status(200).json({
+        success: true,
+        message: "Déconnexion effectuée",
+      });
     }
   }
 

@@ -53,6 +53,17 @@ routes.post("/connexion", (req, res) => {
 });
 
 /**
+ * POST /api/utilisateur/deconnexion
+ * @summary Révoquer le refresh token (déconnexion)
+ * @tags Utilisateur
+ * @param {string} refresh_token.required - Jeton de rafraîchissement à révoquer
+ * @return {object} 200 - Déconnexion effectuée
+ */
+routes.post("/deconnexion", (req, res) => {
+  return controllerUtilisateur.deconnexion(req, res);
+});
+
+/**
  * @typedef {object} refreshInfos
  * @property {string} refresh_token.required - Jeton de rafraîchissement reçu à la connexion
  */

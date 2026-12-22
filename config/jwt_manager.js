@@ -1,4 +1,22 @@
+const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
+
+// Liste en mémoire des refresh tokens révoqués (déconnexion), indexée par
+// empreinte SHA-256 du jeton et expirant à sa date `exp`. Une révocation
+// explicite est ainsi possible sans modifier le schéma de base de données.
+const refreshTokensRevoques = new Map();
+
+function empreinteToken(token) {
+  return crypto.createHash("sha256").update(String(token)).digest("hex");
+}
+
+function purgerRevoques(maintenantSecondes) {
+  for (const [cle, expiration] of refreshTokensRevoques.entries()) {
+    if (!expiration || expiration <= maintenantSecondes) {
+      refreshTokensRevoques.delete(cle);
+    }
+  }
+}
 
 /**
  * Gestion des jetons de l'API.
@@ -56,6 +74,7 @@ class JwtManager {
       iat: dateGeneration,
       exp: dateGeneration + JwtManager.DUREE_REFRESH_SECONDES,
       type: "refresh",
+      jti: crypto.randomUUID(),
       code_utilisateur: code_utilisateur,
       type_utilisateur: type_utilisateur,
       mobile: numero_utilisateur,
@@ -84,7 +103,54 @@ class JwtManager {
       throw erreur;
     }
 
+    if (JwtManager.estRefreshTokenRevoque(token, decoded)) {
+      const erreur = new Error("Jeton de rafraîchissement révoqué");
+      erreur.code = "REFRESH_REVOQUE";
+      throw erreur;
+    }
+
     return decoded;
+  }
+
+  /**
+   * Indique si un refresh token a été révoqué (déconnexion).
+   */
+  static estRefreshTokenRevoque(token, decoded = null) {
+    purgerRevoques(Math.floor(Date.now() / 1000));
+    if (decoded && decoded.jti && refreshTokensRevoques.has(decoded.jti)) {
+      return true;
+    }
+    return refreshTokensRevoques.has(empreinteToken(token));
+  }
+
+  /**
+   * Révoque un refresh token valide (déconnexion). Retourne true si le jeton
+   * a bien été reconnu et révoqué, false sinon.
+   */
+  static revoquerRefreshToken(token) {
+    if (!token) return false;
+    try {
+      const decoded = jwt.verify(token, JwtManager._cleRefresh(), {
+        algorithms: ["HS256"],
+      });
+      if (!decoded || decoded.type !== "refresh") return false;
+      const maintenant = Math.floor(Date.now() / 1000);
+      purgerRevoques(maintenant);
+      refreshTokensRevoques.set(empreinteToken(token), decoded.exp || maintenant + 60);
+      if (decoded.jti) {
+        refreshTokensRevoques.set(decoded.jti, decoded.exp || maintenant + 60);
+      }
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /**
+   * Vide la liste des jetons révoqués (utilisé par les tests).
+   */
+  static reinitialiserRevoques() {
+    refreshTokensRevoques.clear();
   }
 
   static verificateurJWT(req, res, next) {

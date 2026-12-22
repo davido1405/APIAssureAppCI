@@ -29,6 +29,7 @@ function makeApp() {
   const app = express();
   app.use(express.json());
   app.post("/api/utilisateur/refresh", controllerUtilisateur.refresh);
+  app.post("/api/utilisateur/deconnexion", controllerUtilisateur.deconnexion);
   app.get("/api/protege", verifierJWT, (req, res) => {
     res.status(200).json({ success: true, user: req.user });
   });
@@ -157,5 +158,58 @@ describe("POST /api/utilisateur/refresh", () => {
 
     expect(res.status).toBe(200);
     expect(modelUtilisateur.rafraichirSession).toHaveBeenCalledWith("refresh-entete");
+  });
+});
+
+describe("POST /api/utilisateur/deconnexion", () => {
+  const app = makeApp();
+
+  beforeEach(() => {
+    modelUtilisateur.rafraichirSession.mockReset();
+    jwtManager.reinitialiserRevoques();
+  });
+
+  it("révoque le refresh token fourni", async () => {
+    const token = jwtManager.generateurRefreshToken(
+      "GERANT001",
+      "Gestionnaire de pharmacie",
+      "+2250701010101",
+    );
+
+    const res = await request(app)
+      .post("/api/utilisateur/deconnexion")
+      .send({ refresh_token: token });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(() => jwtManager.verificateurRefreshToken(token)).toThrow();
+    try {
+      jwtManager.verificateurRefreshToken(token);
+    } catch (error) {
+      expect(error.code).toBe("REFRESH_REVOQUE");
+    }
+  });
+
+  it("accepte le refresh token dans l'en-tête Authorization", async () => {
+    const token = jwtManager.generateurRefreshToken(
+      "GERANT001",
+      "Gestionnaire de pharmacie",
+      "+2250701010101",
+    );
+
+    const res = await request(app)
+      .post("/api/utilisateur/deconnexion")
+      .set("Authorization", `Bearer ${token}`)
+      .send({});
+
+    expect(res.status).toBe(200);
+    expect(jwtManager.estRefreshTokenRevoque(token)).toBe(true);
+  });
+
+  it("reste idempotente sans jeton", async () => {
+    const res = await request(app)
+      .post("/api/utilisateur/deconnexion")
+      .send({});
+    expect(res.status).toBe(200);
   });
 });
