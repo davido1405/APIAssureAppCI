@@ -6,7 +6,9 @@ class controllerNewsletters {
   static async ListerAbonnementNewsletter(req, res) {
     try {
       const codeUtilisateur =
-        req.body.codeUtilisateur || req.body.code_utilisateur;
+        (req.user && req.user.code_utilisateur) ||
+        req.body.codeUtilisateur ||
+        req.body.code_utilisateur;
       const reponse =
         await modelNewsletter.ListerAbonnementNewsletter(codeUtilisateur);
       return res.json(reponse);
@@ -27,7 +29,9 @@ class controllerNewsletters {
       const codePharmacie =
         req.body.codePharmacie || req.body.code_pharmacie;
       const codeUtilisateur =
-        req.body.codeUtilisateur || req.body.code_utilisateur;
+        (req.user && req.user.code_utilisateur) ||
+        req.body.codeUtilisateur ||
+        req.body.code_utilisateur;
       const reponse = await modelNewsletter.sabonner(
         codePharmacie,
         codeUtilisateur,
@@ -50,7 +54,9 @@ class controllerNewsletters {
       const codePharmacie =
         req.body.codePharmacie || req.body.code_pharmacie;
       const codeUtilisateur =
-        req.body.codeUtilisateur || req.body.code_utilisateur;
+        (req.user && req.user.code_utilisateur) ||
+        req.body.codeUtilisateur ||
+        req.body.code_utilisateur;
       const reponse = await modelNewsletter.supprimerabonnement(
         codePharmacie,
         codeUtilisateur,

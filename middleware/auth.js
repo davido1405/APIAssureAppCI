@@ -90,44 +90,80 @@ function estAdmin(req, res, next) {
 }
 
 /**
+ * Rassemble les codes d'identité présents dans la requête.
+ * Accepte un ou plusieurs noms de champs (alias historiques inclus) et
+ * contrôle tous les champs fournis par le client.
+ *
+ * @param {object} req
+ * @param {string|string[]} champBody
+ * @param {string} [champParam]
+ * @param {string} [champQuery]
+ * @returns {string[]}
+ */
+function collecterCodes(req, champBody, champParam, champQuery) {
+  const champs = Array.isArray(champBody)
+    ? champBody
+    : champBody
+      ? [champBody]
+      : [];
+  const codes = [];
+
+  for (const champ of champs) {
+    if (req.body && req.body[champ] !== undefined) {
+      codes.push(req.body[champ]);
+    } else if (req.params && req.params[champ] !== undefined) {
+      codes.push(req.params[champ]);
+    } else if (req.query && req.query[champ] !== undefined) {
+      codes.push(req.query[champ]);
+    }
+  }
+  if (champParam && req.params && req.params[champParam] !== undefined) {
+    codes.push(req.params[champParam]);
+  }
+  if (champQuery && req.query && req.query[champQuery] !== undefined) {
+    codes.push(req.query[champQuery]);
+  }
+
+  return codes.filter((code) => code !== null && code !== undefined);
+}
+
+/**
  * Middleware de comparaison d'identité.
  * Vérifie que l'utilisateur authentifié (req.user) est bien le propriétaire
  * de la ressource visée par le champ d'identité de la requête.
  *
- * @param {string} champBody - Nom du champ dans req.body qui contient le code à comparer
- *                            (ex: 'code_gerant', 'code_utilisateur', 'codePharmacie')
+ * @param {string|string[]} champBody - Nom(s) du/des champ(s) dans req.body
+ *                                      (alias acceptés, ex: code_utilisateur / codeUtilisateur)
  * @param {string} champParam - Nom du paramètre d'URL (req.params) si applicable
  * @param {string} champQuery - Nom du query param (req.query) si applicable
  */
 function verifierIdentite(champBody, champParam, champQuery) {
   return function (req, res, next) {
-    // Si pas d'utilisateur authentifié, on laisse passer (mode compatibilité)
-    // Les contrôles métier existants dans le contrôleur s'appliqueront encore.
+    // Mode compatibilité / tests isolés : pas d'utilisateur authentifié.
+    // En mode strict, verifierJWT a déjà bloqué les requêtes sans jeton.
     if (!req.user) {
       return next();
     }
 
-    // Récupérer le code visé par la requête
-    let codeVise = null;
-    if (champBody && req.body && req.body[champBody] !== undefined) {
-      codeVise = req.body[champBody];
-    } else if (champParam && req.params && req.params[champParam] !== undefined) {
-      codeVise = req.params[champParam];
-    } else if (champQuery && req.query && req.query[champQuery] !== undefined) {
-      codeVise = req.query[champQuery];
-    }
+    const codesVises = collecterCodes(req, champBody, champParam, champQuery);
 
-    // Si aucun code visé trouvé, on ne peut pas vérifier : on passe
-    if (codeVise === null || codeVise === undefined) {
-      return next();
+    // Fail-closed : en présence d'un utilisateur authentifié, un identifiant
+    // attendu mais absent ne doit pas laisser passer la requête.
+    if (codesVises.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Identifiant de l'utilisateur requis",
+      });
     }
 
     const codeUtilisateurAuth = req.user.code_utilisateur;
+    const codeEtranger = codesVises.find(
+      (code) => String(code) !== String(codeUtilisateurAuth),
+    );
 
-    // Comparaison : le code visé doit correspondre à l'utilisateur authentifié
-    if (String(codeVise) !== String(codeUtilisateurAuth)) {
+    if (codeEtranger !== undefined) {
       logger.warn(
-        `Tentative d'accès à la ressource d'un autre utilisateur : visé="${codeVise}", authentifié="${codeUtilisateurAuth}" (${req.method} ${req.originalUrl})`,
+        `Tentative d'accès à la ressource d'un autre utilisateur : visé="${codeEtranger}", authentifié="${codeUtilisateurAuth}" (${req.method} ${req.originalUrl})`,
       );
       return res.status(403).json({
         success: false,
@@ -147,45 +183,48 @@ function verifierIdentite(champBody, champParam, champQuery) {
  * utilisateur_gerant. Une simple égalité de chaînes — comme dans
  * verifierIdentite — rejetterait donc le propriétaire légitime.
  *
- * @param {string} champBody  champ du corps contenant le code pharmacie
+ * @param {string|string[]} champBody champ(s) du corps contenant le code pharmacie
  * @param {string} champParam champ d'URL contenant le code pharmacie
  * @param {string} champQuery champ de query contenant le code pharmacie
  */
 function verifierProprietairePharmacie(champBody, champParam, champQuery) {
   return async function (req, res, next) {
-    // Mode compatibilité : pas d'utilisateur authentifié, on laisse passer.
+    // Mode compatibilité / tests isolés : pas d'utilisateur authentifié.
     if (!req.user) {
       return next();
     }
 
-    let codePharmacie = null;
-    if (champBody && req.body && req.body[champBody] !== undefined) {
-      codePharmacie = req.body[champBody];
-    } else if (champParam && req.params && req.params[champParam] !== undefined) {
-      codePharmacie = req.params[champParam];
-    } else if (champQuery && req.query && req.query[champQuery] !== undefined) {
-      codePharmacie = req.query[champQuery];
-    }
+    const codesPharmacie = collecterCodes(
+      req,
+      champBody,
+      champParam,
+      champQuery,
+    ).filter((code) => String(code).trim() !== "");
 
-    // Aucun code visé : le contrôleur appliquera ses propres règles.
-    if (codePharmacie === null || codePharmacie === undefined || codePharmacie === "") {
-      return next();
+    // Fail-closed : un utilisateur authentifié doit désigner la pharmacie visée.
+    if (codesPharmacie.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Code de la pharmacie requis",
+      });
     }
 
     try {
-      const [rows] = await dataBase.query(
-        "SELECT 1 FROM utilisateur_gerant WHERE code_utilisateur = ? AND code_pharmacie = ? LIMIT 1",
-        [req.user.code_utilisateur, String(codePharmacie)],
-      );
-
-      if (!rows.length) {
-        logger.warn(
-          `Tentative d'accès à la pharmacie d'un autre utilisateur : visée="${codePharmacie}", authentifié="${req.user.code_utilisateur}" (${req.method} ${req.originalUrl})`,
+      for (const codePharmacie of codesPharmacie) {
+        const [rows] = await dataBase.query(
+          "SELECT 1 FROM utilisateur_gerant WHERE code_utilisateur = ? AND code_pharmacie = ? LIMIT 1",
+          [req.user.code_utilisateur, String(codePharmacie)],
         );
-        return res.status(403).json({
-          success: false,
-          message: "Accès non autorisé à cette ressource",
-        });
+
+        if (!rows.length) {
+          logger.warn(
+            `Tentative d'accès à la pharmacie d'un autre utilisateur : visée="${codePharmacie}", authentifié="${req.user.code_utilisateur}" (${req.method} ${req.originalUrl})`,
+          );
+          return res.status(403).json({
+            success: false,
+            message: "Accès non autorisé à cette ressource",
+          });
+        }
       }
 
       return next();

@@ -167,8 +167,12 @@ routes.post("/ajouterAssurance", verifierIdentite("codeUtilisateur"), (req, res)
  * @return {object} 400 - Impossible de trouver l'utilisateur ou paramètre manquant
  * @return {object} 500 - Erreur serveur
  */
-routes.put("/envoyerFCMT", verifierIdentite("code_utilisateur"), (req, res) => {
-  return controllerUtilisateur.envoyerFCMToken(req, res);
-});
+routes.put(
+  "/envoyerFCMT",
+  verifierIdentite(["code_utilisateur", "codeUtilisateur"]),
+  (req, res) => {
+    return controllerUtilisateur.envoyerFCMToken(req, res);
+  },
+);
 
 module.exports = routes;

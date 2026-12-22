@@ -12,7 +12,8 @@ class controllerPharmacie {
   //Récupérer le profile de la pharmacie
   static async profilPharmacie(req, res) {
     try {
-      const { code_gerant } = req.body;
+      const code_gerant =
+        (req.user && req.user.code_utilisateur) || req.body.code_gerant;
       const reponse = await modelPharmacie.profilPharmacie(code_gerant);
       return res.json(reponse);
     } catch (error) {

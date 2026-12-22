@@ -14,9 +14,13 @@ const { verifierIdentite } = require("../middleware/auth");
  * @return {object} 400 - Aucun abonnement en cours
  * @return {object} 500 - Erreur serveur
  */
-routes.post("/abonnement", verifierIdentite("codeUtilisateur"), (req, res) => {
-  return controllerNewsletters.ListerAbonnementNewsletter(req, res);
-});
+routes.post(
+  "/abonnement",
+  verifierIdentite(["codeUtilisateur", "code_utilisateur"]),
+  (req, res) => {
+    return controllerNewsletters.ListerAbonnementNewsletter(req, res);
+  },
+);
 
 /**
  * @typedef {object} infosAbonnement
@@ -32,9 +36,13 @@ routes.post("/abonnement", verifierIdentite("codeUtilisateur"), (req, res) => {
  * @return {object} 400 - Données invalides ou pharmacie introuvable
  * @return {object} 500 - Erreur serveur
  */
-routes.post("/sabonner", verifierIdentite("codeUtilisateur"), (req, res) => {
-  return controllerNewsletters.sabonner(req, res);
-});
+routes.post(
+  "/sabonner",
+  verifierIdentite(["codeUtilisateur", "code_utilisateur"]),
+  (req, res) => {
+    return controllerNewsletters.sabonner(req, res);
+  },
+);
 
 /**
  * DELETE /api/newsLetters/supprimerabonnement
@@ -47,7 +55,7 @@ routes.post("/sabonner", verifierIdentite("codeUtilisateur"), (req, res) => {
  */
 routes.delete(
   "/supprimerabonnement",
-  verifierIdentite("codeUtilisateur"),
+  verifierIdentite(["codeUtilisateur", "code_utilisateur"]),
   (req, res) => {
     return controllerNewsletters.supprimerabonnement(req, res);
   },

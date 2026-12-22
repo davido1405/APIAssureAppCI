@@ -91,7 +91,10 @@ class controllerUtilisateur {
   //Récupérer le profil utilisateur
   static async profilUtilisateur(req, res) {
     try {
-      const { code_utilisateur } = req.body;
+      const code_utilisateur =
+        (req.user && req.user.code_utilisateur) ||
+        req.body.code_utilisateur ||
+        req.body.codeUtilisateur;
       const reponse =
         await modelUtilisateur.profilUtilisateur(code_utilisateur);
       return res.json(reponse);
@@ -118,7 +121,11 @@ class controllerUtilisateur {
   //Ajouter assurance utiliser
   static async ajouterAssurance(req, res) {
     try {
-      const { codeUtilisateur, nom_assurance } = req.body;
+      const codeUtilisateur =
+        (req.user && req.user.code_utilisateur) ||
+        req.body.codeUtilisateur ||
+        req.body.code_utilisateur;
+      const nom_assurance = req.body.nom_assurance;
       const reponse = await modelUtilisateur.ajouterAssurance(
         codeUtilisateur,
         nom_assurance,
@@ -168,7 +175,9 @@ class controllerUtilisateur {
     const fcm_token =
       req.body.fcm_token || req.body.fcm_tokens || req.body.fcmToken;
     const code_utilisateur =
-      req.body.code_utilisateur || req.body.codeUtilisateur;
+      (req.user && req.user.code_utilisateur) ||
+      req.body.code_utilisateur ||
+      req.body.codeUtilisateur;
 
     if (!(fcm_token && code_utilisateur)) {
       return res.status(400).json({
