@@ -14,9 +14,6 @@
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
-DROP TABLE IF EXISTS historique_vue;
-DROP TABLE IF EXISTS annonce;
-DROP TABLE IF EXISTS vues_pharmacie;
 DROP TABLE IF EXISTS utilisateur_gerant;
 DROP TABLE IF EXISTS pharmacie_assurance;
 DROP TABLE IF EXISTS adresse_pharmacie;
@@ -28,7 +25,6 @@ DROP TABLE IF EXISTS utilisateurs;
 DROP TABLE IF EXISTS assurances;
 DROP TABLE IF EXISTS villes;
 DROP TABLE IF EXISTS type_utilisateur;
-DROP TABLE IF EXISTS type_annonce;
 DROP TABLE IF EXISTS statut;
 
 SET FOREIGN_KEY_CHECKS = 1;
@@ -53,14 +49,6 @@ CREATE TABLE type_utilisateur (
   libelle_type_utilisateur VARCHAR(50) NOT NULL,
   PRIMARY KEY (id_type_utilisateur),
   UNIQUE KEY uq_type_utilisateur_libelle (libelle_type_utilisateur)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- Types d'annonces : Information, Promotion, Urgence.
-CREATE TABLE type_annonce (
-  id_type_annonce    INT AUTO_INCREMENT NOT NULL,
-  libelle_type_annonce VARCHAR(50) NOT NULL,
-  PRIMARY KEY (id_type_annonce),
-  UNIQUE KEY uq_type_annonce_libelle (libelle_type_annonce)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE villes (
@@ -199,51 +187,6 @@ CREATE TABLE utilisateur_gerant (
   CONSTRAINT fk_gerant_user FOREIGN KEY (code_utilisateur) REFERENCES utilisateurs (code_utilisateur) ON DELETE CASCADE,
   CONSTRAINT fk_gerant_pharmacie FOREIGN KEY (code_pharmacie) REFERENCES pharmacie (code_pharmacie) ON DELETE CASCADE,
   CONSTRAINT fk_gerant_statut FOREIGN KEY (id_statut) REFERENCES statut (id_statut)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- ----------------------------------------------------------------------------
--- Annonces et statistiques de vues
--- ----------------------------------------------------------------------------
-
-CREATE TABLE annonce (
-  id_annonce       INT AUTO_INCREMENT NOT NULL,
-  titre            VARCHAR(255) NOT NULL,
-  contenu          TEXT NOT NULL,
-  code_pharmacie   VARCHAR(50) NOT NULL,
-  date_publication DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  id_type_annonce  INT NOT NULL,
-  nombre_vue       INT NOT NULL DEFAULT 0,
-  id_statut        INT NOT NULL DEFAULT 1,
-  PRIMARY KEY (id_annonce),
-  KEY idx_annonce_pharmacie_date (code_pharmacie, date_publication),
-  KEY idx_annonce_type (id_type_annonce),
-  KEY idx_annonce_statut (id_statut),
-  CONSTRAINT fk_annonce_pharmacie FOREIGN KEY (code_pharmacie) REFERENCES pharmacie (code_pharmacie) ON DELETE CASCADE,
-  CONSTRAINT fk_annonce_type FOREIGN KEY (id_type_annonce) REFERENCES type_annonce (id_type_annonce),
-  CONSTRAINT fk_annonce_statut FOREIGN KEY (id_statut) REFERENCES statut (id_statut)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- Historique des annonces déjà vues par un utilisateur (déduplication des vues).
-CREATE TABLE historique_vue (
-  id_historique    INT AUTO_INCREMENT NOT NULL,
-  id_annonce       INT NOT NULL,
-  code_utilisateur VARCHAR(50) NOT NULL,
-  date_vue         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (id_historique),
-  UNIQUE KEY uq_historique_vue (id_annonce, code_utilisateur),
-  KEY idx_historique_vue_user (code_utilisateur),
-  CONSTRAINT fk_historique_vue_annonce FOREIGN KEY (id_annonce) REFERENCES annonce (id_annonce) ON DELETE CASCADE,
-  CONSTRAINT fk_historique_vue_user FOREIGN KEY (code_utilisateur) REFERENCES utilisateurs (code_utilisateur) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- Vues agrégées d'une fiche pharmacie (utilisées par recupererStatistiques).
-CREATE TABLE vues_pharmacie (
-  id_vue         INT AUTO_INCREMENT NOT NULL,
-  code_pharmacie VARCHAR(50) NOT NULL,
-  date_vue       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (id_vue),
-  KEY idx_vues_pharmacie_date (code_pharmacie, date_vue),
-  CONSTRAINT fk_vues_pharmacie_pharmacie FOREIGN KEY (code_pharmacie) REFERENCES pharmacie (code_pharmacie) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 

@@ -6,14 +6,15 @@ colonnes proviennent des requêtes SQL présentes dans `models/`, `controllers/`
 `middleware/`, `services/` et `tests/`.
 
 Le périmètre correspond à l'état de l'API **après retrait** des fonctionnalités
-`Abonnement`, `notifications` (push/FCM) et `news_letters`.
+`Abonnement`, `notifications` (push/FCM), `news_letters`, `Annonces` et
+`Statistiques`.
 
 ## Fichiers
 
 | Fichier | Rôle |
 |---|---|
-| `schema.sql` | Création des 16 tables, clés primaires, index et clés étrangères (DROP + CREATE). |
-| `seed.sql` | Données de référence minimales (statuts, types d'utilisateurs, types d'annonces). Idempotent. |
+| `schema.sql` | Création des 12 tables, clés primaires, index et clés étrangères (DROP + CREATE). |
+| `seed.sql` | Données de référence minimales (statuts, types d'utilisateurs). Idempotent. |
 | `reconstruire.js` | Script Node qui crée la base si besoin puis applique `schema.sql` et `seed.sql`. |
 
 ## Utilisation
@@ -49,13 +50,12 @@ mysql -h HOST -P PORT -u USER -p apiassureappci < database/seed.sql
 > ⚠️ `schema.sql` supprime puis recrée les tables : ne l'exécutez pas sur une
 > base contenant des données à conserver.
 
-## Contenu du schéma (16 tables)
+## Contenu du schéma (12 tables)
 
 **Référentiel**
 - `statut` — statuts génériques partagés (1 = Actif, 2 = Inactif).
 - `type_utilisateur` — 3 = Gestionnaire de pharmacie (id codé en dur dans
   `models/pharmacie.js` ; libellé envoyé par la PWA à l'inscription).
-- `type_annonce` — `Information`, `Promotion`, `Urgence`.
 - `villes`, `assurances`.
 
 **Utilisateurs**
@@ -68,10 +68,6 @@ mysql -h HOST -P PORT -u USER -p apiassureappci < database/seed.sql
   `horaires_ouverture`, `adresse_pharmacie`, `pharmacie_assurance`,
   `utilisateur_gerant` (liaison gérant ↔ pharmacie).
 
-**Annonces et statistiques**
-- `annonce`, `historique_vue` (déduplication des vues par utilisateur),
-  `vues_pharmacie` (vues agrégées de la fiche pharmacie).
-
 ### Tables retirées
 
 Les tables suivantes existaient dans la première version reconstituée (24
@@ -82,14 +78,14 @@ tables) et ont été supprimées avec les fonctionnalités correspondantes :
 - Push / notifications : `notifications`.
 - Newsletter : `newsletter`.
 - Colonne `utilisateurs.fcm_tokens`.
+- Annonces et statistiques : `annonce`, `historique_vue`, `vues_pharmacie`,
+  `type_annonce`.
 
 ## Cartographie API ↔ base ↔ PWA
 
 | Fonctionnalité | Tables | Routes API conservées | PWA |
 |---|---|---|---|
 | Profil pharmacie / horaires | `pharmacie`, `horaires_ouverture`, `adresse_pharmacie`, `pharmacie_assurance` | `/api/pharmacie/profilpharmacie`, `/api/pharmacie/modifierpharmacie`, `/api/pharmacie/ajouterPharmacie`, `/api/pharmacie/rechercher`, `/api/pharmacie/modifierstatutgarde` | `dashboard.php` (onglet Profil), `assets/js/dashboard.js` |
-| Annonces | `annonce`, `type_annonce`, `historique_vue` | `/api/annonces/envoyer`, `/api/annonces/pharmacie`, `/api/annonces/toutes`, `/api/annonces/:id` | `dashboard.php` (onglet Annonces) |
-| Statistiques | `annonce`, `historique_vue`, `vues_pharmacie` | `/api/pharmacie/statistiques` | `dashboard.php` (onglet Statistiques) |
 | Compte utilisateur | `utilisateurs`, `type_utilisateur`, `utilisateur_assurance` | `/api/utilisateur/inscription`, `/api/utilisateur/connexion`, `/api/utilisateur/profilutilisateur`, `/api/utilisateur/rafraichir` | `connexion.php`, `inscription.php` |
 
 ## Données de référence et hypothèses
@@ -100,13 +96,7 @@ tables) et ont été supprimées avec les fonctionnalités correspondantes :
    `Gestionnaire de pharmacie`, `Admin`) : le code cherche le libellé envoyé
    par l'application. Si le client envoie d'autres chaînes, ajustez la table
    `type_utilisateur`.
-3. **Types d'annonces** : `Information`, `Promotion`, `Urgence` sont ceux
-   documentés par Swagger et utilisés par la PWA. Le filtre sur l'ancien type
-   `Annonces` (id 7) a été retiré de `models/annonces.js`.
-4. **`vues_pharmacie`** est lue par `recupererStatistiques` mais aucune route
-   actuelle n'y insère de ligne : le comptage des vues de fiche pharmacie reste
-   à implémenter côté API.
-5. Les colonnes `utilisateurs.id_adresse` et `pharmacie.id_adresse` sont des
+3. Les colonnes `utilisateurs.id_adresse` et `pharmacie.id_adresse` sont des
    références logiques (pas de FK) car le code insère l'entité puis crée
    l'adresse et fait un `UPDATE` dans la même transaction.
 
@@ -132,14 +122,6 @@ tables) et ont été supprimées avec les fonctionnalités correspondantes :
 
 ### Réponses et comportements modifiés
 
-- `POST /api/annonces/envoyer` : n'envoie plus de notification push et n'insère
-  plus dans `notifications` ; la réponse contient toujours `success`, `message`
-  et `id_annonce` (plus de champ lié aux notifications).
-- `GET /api/annonces/pharmacie` : ne filtre plus sur le type d'annonce id 7 ;
-  renvoie toutes les annonces de la pharmacie.
-- `GET /api/pharmacie/statistiques` : ne lit plus la table `newsletter` ; la
-  réponse contient `stats_base` (`total_vues`, `annonces_actives`),
-  `vues_par_jour` et `assurances`.
 - `PUT /api/pharmacie/modifierstatutgarde` : ne notifie plus les abonnés à la
   newsletter.
 - `GET /api/utilisateur/profilutilisateur` et la connexion : ne renvoient plus
@@ -172,6 +154,57 @@ Dépendance `firebase-admin` retirée de `package.json` et `npm-shrinkwrap.json`
 - `connexion.php` : textes sans mention d'abonnement.
 - `sw.js` : incrément de `CACHE_NAME`.
 
+## Changements cassants (retrait Annonces / Statistiques)
+
+### Routes supprimées
+
+| Méthode et chemin | Fonctionnalité retirée |
+|---|---|
+| `POST /api/annonces/envoyer` | Publication d'une annonce |
+| `GET /api/annonces/pharmacie` | Liste des annonces d'une pharmacie |
+| `GET /api/annonces/toutes` | Fil d'actualité public (route publique) |
+| `DELETE /api/annonces/:id_annonce` | Suppression d'une annonce |
+| `GET /api/pharmacie/statistiques` | Statistiques de la pharmacie (vues, annonces actives, assurances) |
+
+Les requêtes vers ces chemins répondent désormais `404` (ou `401` sans jeton
+sur les routes qui n'étaient pas publiques).
+
+### Tables supprimées
+
+`annonce`, `historique_vue`, `vues_pharmacie`, `type_annonce`.
+
+### Fichiers API supprimés
+
+`routes/routes.annonces.js`, `controllers/controller.annonces.js`,
+`models/annonces.js`.
+
+### Fichiers API modifiés
+
+- `routes/api.js` : démontage du routeur `/annonces`.
+- `index.js` : retrait de `^/api/annonces/toutes$` de `ROUTES_PUBLIQUES`.
+- `routes/routes.pharmacie.js` : retrait de `GET /statistiques`.
+- `controllers/controller.pharmacie.js` : retrait de `recupererStatistiques`.
+- `models/pharmacie.js` : retrait de `recupererStatistiques`.
+- `database/schema.sql` : retrait des 4 tables (12 tables restantes).
+- `database/seed.sql` : retrait du seed `type_annonce`.
+
+### Fichiers PWA modifiés
+
+- `dashboard.php` : retrait des entrées de menu, cartes d'accueil et vues
+  Annonces et Statistiques.
+- `assets/js/dashboard.js` : retrait de l'état, des chargements, des rendus,
+  de la publication/suppression d'annonces et des statistiques.
+- `assets/js/api.js` : retrait des endpoints `annonces`, `envoyerAnnonce`,
+  `supprimerAnnonce`.
+- `assets/js/charts.js` : supprimé (graphiques réservés aux statistiques).
+- `assets/js/ui.js` : retrait des icônes devenues inutiles (`megaphone`,
+  `chart`, `eye`, `trash`, `calendar`).
+- `index.php`, `connexion.php` : textes et sections sans mention d'annonces ou
+  de statistiques.
+- `sw.js` : retrait de `charts.js` du cache et incrément de `CACHE_NAME`.
+- `README.md`, scripts et tests adaptés au schéma à 12 tables et aux routes
+  supprimées.
+
 ## Anomalies repérées dans le code (non corrigées ici)
 
 Ces points empêcheront certaines routes de fonctionner même avec une base
@@ -182,11 +215,6 @@ correcte :
   lieu de `requete2[0].insertId`.
 - `models/utilisateur.js` — `envoyerLocalisation()` : faute de frappe `UPADTE`
   au lieu de `UPDATE` ; la méthode échoue donc systématiquement.
-- `models/pharmacie.js` — `recupererStatistiques()` : référence à la variable
-  `topAnnonces` non définie, ce qui provoque une erreur après les requêtes ; de
-  plus `req1[0][0].code_pharmacie` plante si la pharmacie n'existe pas.
-- `models/annonces.js` — colonne `code_pharmacie` lue/écrite selon les requêtes
-  existantes ; vérifier la cohérence des alias avant toute évolution.
 - Double `release()` de connexion signalée dans certains blocs `finally`.
 
 ## Non vérifié

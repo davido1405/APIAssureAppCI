@@ -420,56 +420,6 @@ class controllerPharmacie {
     }
   }
 
-  //Récupérer les statistiques d'une pharmacie
-  static async recupererStatistiques(req, res) {
-    try {
-      // ✅ VÉRIFICATION CRITIQUE
-      if (!req.body || Object.keys(req.body).length === 0) {
-        console.log("❌ req.body est vide ou undefined");
-        console.log("Content-Type:", req.headers["content-type"]);
-
-        return res.status(400).json({
-          success: false,
-          message: "Aucune donnée reçue. Vérifiez le Content-Type.",
-        });
-      }
-
-      const { code_pharmacie } = req.params;
-      if (!code_pharmacie) {
-        return res.status(400).json({
-          success: false,
-          message: "Code pharmacie manquant",
-        });
-      }
-
-      const reponse =
-        await modelPharmacie.recupererStatistiques(code_pharmacie);
-
-      if (reponse) {
-        return res.status(200).json({
-          success: true,
-          message: "Statistique récupérées avec succès!",
-          data: reponse,
-        });
-      } else {
-        console.log("⚠️ Aucune statistique trouvée");
-        return res.status(400).json({
-          success: false,
-          message: "Aucune statistique trouvée pour cette pharamcie",
-        });
-      }
-    } catch (error) {
-      logger.error(
-        `Erreur controller.pharmacie => recupererStatistiques erreur: ${error.message}`,
-      );
-      return res.status(500).json({
-        success: false,
-        message: "Une erreur s'est produite côté serveur",
-        error: error.message,
-      });
-    }
-  }
-
   //Modifier statut de garde
 
   static async mettreAJourStatutGarde(req, res) {

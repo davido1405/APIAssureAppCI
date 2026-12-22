@@ -36,14 +36,3 @@ INSERT INTO type_utilisateur (id_type_utilisateur, libelle_type_utilisateur) VAL
   (3, 'Gestionnaire de pharmacie'),
   (4, 'Admin')
 ON DUPLICATE KEY UPDATE libelle_type_utilisateur = VALUES(libelle_type_utilisateur);
-
--- ----------------------------------------------------------------------------
--- types d'annonces
--- L'application envoie le libellé via le champ `type_annonce`
--- (Information, Promotion, Urgence).
--- ----------------------------------------------------------------------------
-INSERT INTO type_annonce (id_type_annonce, libelle_type_annonce) VALUES
-  (1, 'Information'),
-  (2, 'Promotion'),
-  (3, 'Urgence')
-ON DUPLICATE KEY UPDATE libelle_type_annonce = VALUES(libelle_type_annonce);

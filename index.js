@@ -86,7 +86,6 @@ const ROUTES_PUBLIQUES = [
   "^/api/pharmacie/rechercher",
   "^/api/pharmacie$",
   "^/api/assurance$",
-  "^/api/annonces/toutes$",
 ];
 
 function estRoutePublique(url) {

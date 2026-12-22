@@ -156,19 +156,6 @@ routes.get("/rechercher", (req, res) => {
   return controllerPharmacie.rechercherPharmacie(req, res);
 });
 
-/**
- * GET /api/pharmacie/statistiques
- * @summary Récupérer toutes les statistiques de la pharmacie
- * @tags Pharmacie
- * @param {string} code_pharmacie.path.required - Le code de la pharmacie dont on veut récupérer les statistiques
- * @return {object} 200 - Statistiques récupérées avec succès
- * @return {object} 400 - Donnée introuvable pour cette pharmacie
- * @return {object} 500 - Erreur server
- */
-routes.get("/statistiques", (req, res) => {
-  return controllerPharmacie.recupererStatistiques(req, res);
-});
-
 //toute les pharmacies
 /**
  * @typedef {object} infosToutePharmacie
