@@ -3,6 +3,10 @@ const dataBase = require("../config/db_config.js");
 const logger = require("../logger.js");
 
 const { degreesToRadians, distance } = require("../utils/calculdistances.js");
+const {
+  estVide,
+  analyserCoordonnees,
+} = require("../utils/coordonnees.js");
 
 class Pharmacie {
   static randomAlphaNum(length) {
@@ -452,8 +456,8 @@ GROUP BY
         horaires_en_semaine &&
         horaires_samedi &&
         horaires_dimanche !== undefined &&
-        latitude !== undefined && // ✅ Accepte 0
-        longitude !== undefined && // ✅ Accepte 0
+        !estVide(latitude) &&
+        !estVide(longitude) &&
         ville_pharmacie &&
         adresse_fournit &&
         Array.isArray(liste_assurance_accepte)
@@ -469,8 +473,8 @@ GROUP BY
         horaires_en_semaine: horaires_en_semaine,
         horaires_samedi: horaires_samedi,
         horaires_dimanche: horaires_dimanche !== undefined,
-        latitude: latitude !== undefined,
-        longitude: longitude !== undefined,
+        latitude: !estVide(latitude),
+        longitude: !estVide(longitude),
         ville_pharmacie: !!ville_pharmacie,
         adresse_fournit: !!adresse_fournit,
         liste_assurance_accepte: Array.isArray(liste_assurance_accepte),
@@ -506,22 +510,20 @@ GROUP BY
       }
     }
 
-    // ✅ Validation coordonnées GPS
-    if (
-      isNaN(latitude) ||
-      isNaN(longitude) ||
-      latitude < -90 ||
-      latitude > 90 ||
-      longitude < -180 ||
-      longitude > 180
-    ) {
+    // ✅ Validation coordonnées GPS (obligatoires et situées en Côte d'Ivoire)
+    const analysePosition = analyserCoordonnees(latitude, longitude);
+    if (analysePosition.statut !== "ok") {
       connexion.release();
-      logger.debug(`Coordonnées GPS invalides`);
+      logger.debug(
+        `Coordonnées GPS invalides (${analysePosition.statut}): [latitude: ${latitude}, longitude: ${longitude}]`,
+      );
       return {
         success: false,
-        message: "Coordonnées GPS invalides",
+        message: analysePosition.message,
       };
     }
+    latitude = analysePosition.latitude;
+    longitude = analysePosition.longitude;
 
     await connexion.beginTransaction();
 
@@ -840,26 +842,35 @@ GROUP BY
     }
     logger.debug(`Email validé avec succès `);
 
-    // ✅ Validation coordonnées GPS si fournies
-    if (latitude !== undefined && longitude !== undefined) {
+    // ✅ Validation coordonnées GPS si fournies : les deux valeurs sont
+    //    exigées et doivent être situées en Côte d'Ivoire.
+    const latitudeFournie =
+      latitude !== undefined &&
+      latitude !== null &&
+      String(latitude).trim() !== "";
+    const longitudeFournie =
+      longitude !== undefined &&
+      longitude !== null &&
+      String(longitude).trim() !== "";
+
+    if (latitudeFournie || longitudeFournie) {
       logger.debug(`Validation des coordonnées GPS...`);
-      if (
-        isNaN(latitude) ||
-        isNaN(longitude) ||
-        latitude < -90 ||
-        latitude > 90 ||
-        longitude < -180 ||
-        longitude > 180
-      ) {
+      const analysePosition = analyserCoordonnees(latitude, longitude);
+      if (analysePosition.statut !== "ok") {
         logger.debug(
-          `Coordonnées GPS invalides. Coordonnées: [latitude: ${latitude}, longitude: ${longitude}]`,
+          `Coordonnées GPS invalides (${analysePosition.statut}). Coordonnées: [latitude: ${latitude}, longitude: ${longitude}]`,
         );
         connexion.release();
         return {
           success: false,
-          message: "Coordonnées GPS invalides",
+          message: analysePosition.message,
         };
       }
+      latitude = analysePosition.latitude;
+      longitude = analysePosition.longitude;
+    } else {
+      latitude = undefined;
+      longitude = undefined;
     }
 
     await connexion.beginTransaction();

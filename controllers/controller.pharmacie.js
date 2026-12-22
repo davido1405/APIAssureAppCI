@@ -1,6 +1,7 @@
 const express = require("express");
 
 const modelPharmacie = require("../models/pharmacie");
+const { analyserCoordonnees } = require("../utils/coordonnees");
 
 const ImageManagement = require("../services/UploadImages");
 const e = require("express");
@@ -101,10 +102,8 @@ class controllerPharmacie {
       );
 
       // ✅ Validation AVANT upload.
-      //    Seuls l'identité du gérant et la localisation de base sont exigés :
-      //    la photo, l'email et les coordonnées GPS restent facultatifs pour
-      //    permettre une inscription en plusieurs étapes (profil gérant d'abord,
-      //    pharmacie complétée plus tard depuis le tableau de bord).
+      //    L'identité du gérant, les champs de base et la position GPS de la
+      //    pharmacie sont exigés. La photo et l'email restent facultatifs.
       const champsManquants = [];
       if (!code_gerant) champsManquants.push("code_gerant");
       if (!nom_pharmacie) champsManquants.push("nom_pharmacie");
@@ -134,6 +133,23 @@ class controllerPharmacie {
           });
         }
       }
+
+      // ✅ Coordonnées GPS obligatoires et situées en Côte d'Ivoire
+      const analysePosition = analyserCoordonnees(
+        latitudePharmacie,
+        longitudePharmacie,
+      );
+      if (analysePosition.statut !== "ok") {
+        logger.info(
+          `Tentative d'ajout d'une pharmacie avec des coordonnées invalides => statut: ${analysePosition.statut} origine: ${req.hostname}`,
+        );
+        return res.status(400).json({
+          success: false,
+          message: analysePosition.message,
+          failed_fields: ["latitudePharmacie", "longitudePharmacie"],
+        });
+      }
+      const { latitude, longitude } = analysePosition;
 
       // ✅ Parser les assurances (facultatif : tableau vide par défaut)
       let assurances = [];
@@ -199,32 +215,6 @@ class controllerPharmacie {
         console.log("⚠️ Aucune photo fournie ou buffer manquant");
       }
 
-      // ✅ Parser les coordonnées GPS (facultatives : 0 par défaut, 0 reste une
-      //    valeur valide). Un gérant peut donc créer sa pharmacie sans GPS.
-      const latitudeBrute =
-        latitudePharmacie === undefined ||
-        latitudePharmacie === null ||
-        String(latitudePharmacie).trim() === ""
-          ? 0
-          : latitudePharmacie;
-      const longitudeBrute =
-        longitudePharmacie === undefined ||
-        longitudePharmacie === null ||
-        String(longitudePharmacie).trim() === ""
-          ? 0
-          : longitudePharmacie;
-
-      const latitude = parseFloat(latitudeBrute);
-      const longitude = parseFloat(longitudeBrute);
-
-      // Vérifier que le parsing a fonctionné
-      if (isNaN(latitude) || isNaN(longitude)) {
-        return res.status(400).json({
-          success: false,
-          message: "Coordonnées GPS invalides",
-        });
-      }
-
       // ✅ Horaires : « Fermée » par défaut si non renseignés
       const horaireSemaine = horaires_en_semaine || "Fermée";
       const horaireSamedi = horaires_samedi || "Fermée";
@@ -249,8 +239,8 @@ class controllerPharmacie {
         horaireSemaine,
         horaireSamedi,
         horaireDimanche,
-        latitude, // ✅ Nombre (peut être 0)
-        longitude, // ✅ Nombre (peut être 0)
+        latitude, // ✅ Nombre validé (Côte d'Ivoire)
+        longitude, // ✅ Nombre validé (Côte d'Ivoire)
         ville_pharmacie,
         adresse_fournit,
         emailNormalise || null,
@@ -305,6 +295,35 @@ class controllerPharmacie {
         });
       }
 
+      // ✅ Coordonnées GPS optionnelles à la modification, mais validées si
+      //    fournies : les deux valeurs sont exigées et doivent être en Côte
+      //    d'Ivoire (pas de (0,0) ni de valeurs aberrantes).
+      const latitudeFournie =
+        latitudePharmacie !== undefined &&
+        latitudePharmacie !== null &&
+        String(latitudePharmacie).trim() !== "";
+      const longitudeFournie =
+        longitudePharmacie !== undefined &&
+        longitudePharmacie !== null &&
+        String(longitudePharmacie).trim() !== "";
+
+      let latitude;
+      let longitude;
+      if (latitudeFournie || longitudeFournie) {
+        const analysePosition = analyserCoordonnees(
+          latitudePharmacie,
+          longitudePharmacie,
+        );
+        if (analysePosition.statut !== "ok") {
+          return res.status(400).json({
+            success: false,
+            message: analysePosition.message,
+          });
+        }
+        latitude = analysePosition.latitude;
+        longitude = analysePosition.longitude;
+      }
+
       // ✅ Parser les assurances si présentes
       let assurances = null;
       if (liste_assurance_accepte) {
@@ -353,17 +372,6 @@ class controllerPharmacie {
       } else {
         console.log("⚠️ Aucune nouvelle photo fournie");
       }
-
-      // ✅ Parser les coordonnées GPS (optionnelles)
-      const latitude =
-        latitudePharmacie !== undefined
-          ? parseFloat(latitudePharmacie)
-          : undefined;
-
-      const longitude =
-        longitudePharmacie !== undefined
-          ? parseFloat(longitudePharmacie)
-          : undefined;
 
       console.log("=== COORDONNÉES ===");
       console.log("Latitude:", latitude);

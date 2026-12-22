@@ -57,8 +57,8 @@ routes.post(
  * @property {string} horaires_samedi - Les horaires d'ouverture de la pharmacie le samedi (défaut « Fermée ») - application/x-www-form-urlencoded
  * @property {string} horaires_dimanche - Les horaires d'ouverture de la pharmacie le dimanche (défaut « Fermée ») - application/x-www-form-urlencoded
  * @property {string} email_pharmacie - Email de la pharmacie à enregistrer (facultatif) - application/x-www-form-urlencoded
- * @property {number} latitudePharmacie - Latitude de la position de la pharmacie (facultatif, 0 par défaut) - application/x-www-form-urlencoded
- * @property {number} longitudePharmacie - Longitude de la position de la pharmacie (facultatif, 0 par défaut) - application/x-www-form-urlencoded
+ * @property {number} latitudePharmacie.required - Latitude de la position de la pharmacie en Côte d'Ivoire (obligatoire, refusée si vide, 0,0, hors zone ou inversée) - application/x-www-form-urlencoded
+ * @property {number} longitudePharmacie.required - Longitude de la position de la pharmacie en Côte d'Ivoire (obligatoire, refusée si vide, 0,0, hors zone ou inversée) - application/x-www-form-urlencoded
  * @property {string} ville_pharmacie.required - La ville où la pharmacie exerce - application/x-www-form-urlencoded
  * @property {string} adresse_fournit.required - Adresse fournie par la pharmacie - application/x-www-form-urlencoded
  * @property {string} liste_assurance_accepte - Liste des assurances acceptées (JSON array, facultatif) - application/x-www-form-urlencoded - eg: ["NSIA", "AXA"]
@@ -92,8 +92,8 @@ routes.post(
  * @property {string} horaires_samedi - Les horaires d'ouverture de la pharmacie le samedi - application/x-www-form-urlencoded
  * @property {string} horaires_dimanche - Les horaires d'ouverture de la pharmacie le dimanche - application/x-www-form-urlencoded
  * @property {string} email_pharmacie - Email de la pharmacie à enregistrer - application/x-www-form-urlencoded
- * @property {number} latitudePharmacie - Latitude de la position de la pharmacie - application/x-www-form-urlencoded
- * @property {number} longitudePharmacie - Longitude de la position de la pharmacie - application/x-www-form-urlencoded
+ * @property {number} latitudePharmacie - Latitude de la position de la pharmacie en Côte d'Ivoire (optionnelle à la modification ; exige longitudePharmacie et refusée si 0,0, hors zone ou inversée) - application/x-www-form-urlencoded
+ * @property {number} longitudePharmacie - Longitude de la position de la pharmacie en Côte d'Ivoire (optionnelle à la modification ; exige latitudePharmacie et refusée si 0,0, hors zone ou inversée) - application/x-www-form-urlencoded
  * @property {string} ville_pharmacie - La ville où la pharmacie exerce - application/x-www-form-urlencoded
  * @property {string} adresse_fournit - Adresse fournie par la pharmacie - application/x-www-form-urlencoded
  * @property {string} liste_assurance_accepte - Liste des assurances acceptées (JSON array) - application/x-www-form-urlencoded - eg: ["NSIA", "AXA"]

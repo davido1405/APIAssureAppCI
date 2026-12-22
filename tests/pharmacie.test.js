@@ -110,21 +110,62 @@ describe("Pharmacie controller", () => {
     );
   });
 
-  it("ajouterPharmacie: sans email ni coordonnées GPS -> 201", async () => {
+  it("ajouterPharmacie: sans email -> 201", async () => {
     ModelPharmacie.ajouterPharmacie.mockResolvedValue({ success: true, message: "ok" });
     const body = { ...validBody };
     delete body.email_pharmacie;
-    delete body.latitudePharmacie;
-    delete body.longitudePharmacie;
     const res = await request(app)
       .post("/api/pharmacie/ajouterPharmacie")
       .field(body);
     expect(res.status).toBe(201);
     expect(ModelPharmacie.ajouterPharmacie).toHaveBeenCalledWith(
       "GER001", "Pharmacie Test", null, "01020304",
-      "08:00-18:00", "08:00-13:00", "Fermé", 0, 0, "Abidjan", "Rue 12",
+      "08:00-18:00", "08:00-13:00", "Fermé", 5.3, -4, "Abidjan", "Rue 12",
       null, ["NSIA"],
     );
+  });
+
+  it("ajouterPharmacie: sans coordonnées GPS -> 400", async () => {
+    const body = { ...validBody };
+    delete body.latitudePharmacie;
+    delete body.longitudePharmacie;
+    const res = await request(app)
+      .post("/api/pharmacie/ajouterPharmacie")
+      .field(body);
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/Position requise/i);
+    expect(ModelPharmacie.ajouterPharmacie).not.toHaveBeenCalled();
+  });
+
+  it("ajouterPharmacie: coordonnées (0,0) -> 400", async () => {
+    const body = { ...validBody, latitudePharmacie: "0", longitudePharmacie: "0" };
+    const res = await request(app)
+      .post("/api/pharmacie/ajouterPharmacie")
+      .field(body);
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/0,0/);
+    expect(ModelPharmacie.ajouterPharmacie).not.toHaveBeenCalled();
+  });
+
+  it("ajouterPharmacie: coordonnées hors Côte d'Ivoire -> 400", async () => {
+    // Position de test erronée dans l'océan Indien (-38, 69).
+    const body = { ...validBody, latitudePharmacie: "-38", longitudePharmacie: "69" };
+    const res = await request(app)
+      .post("/api/pharmacie/ajouterPharmacie")
+      .field(body);
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/Côte d'Ivoire/);
+    expect(ModelPharmacie.ajouterPharmacie).not.toHaveBeenCalled();
+  });
+
+  it("ajouterPharmacie: latitude et longitude inversées -> 400", async () => {
+    const body = { ...validBody, latitudePharmacie: "-4.008256", longitudePharmacie: "5.359951" };
+    const res = await request(app)
+      .post("/api/pharmacie/ajouterPharmacie")
+      .field(body);
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/invers/i);
+    expect(ModelPharmacie.ajouterPharmacie).not.toHaveBeenCalled();
   });
 
   it("ajouterPharmacie: email facultatif mais validé s'il est fourni -> 400", async () => {
@@ -164,6 +205,35 @@ describe("Pharmacie controller", () => {
       .put("/api/pharmacie/modifierpharmacie")
       .field({ code_pharmacie: "PH001", nom_pharmacie: "X" });
     expect(res.status).toBe(200);
+  });
+
+  it("modifierPharmacie: coordonnée seule -> 400", async () => {
+    const res = await request(app)
+      .put("/api/pharmacie/modifierpharmacie")
+      .field({ code_pharmacie: "PH001", latitudePharmacie: "5.3" });
+    expect(res.status).toBe(400);
+    expect(ModelPharmacie.modifierPharmacie).not.toHaveBeenCalled();
+  });
+
+  it("modifierPharmacie: coordonnées hors zone -> 400", async () => {
+    const res = await request(app)
+      .put("/api/pharmacie/modifierpharmacie")
+      .field({ code_pharmacie: "PH001", latitudePharmacie: "-38", longitudePharmacie: "69" });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/Côte d'Ivoire/);
+    expect(ModelPharmacie.modifierPharmacie).not.toHaveBeenCalled();
+  });
+
+  it("modifierPharmacie: coordonnées valides -> 200", async () => {
+    ModelPharmacie.modifierPharmacie.mockResolvedValue({ success: true, message: "ok" });
+    const res = await request(app)
+      .put("/api/pharmacie/modifierpharmacie")
+      .field({ code_pharmacie: "PH001", latitudePharmacie: "5.3", longitudePharmacie: "-4.0" });
+    expect(res.status).toBe(200);
+    expect(ModelPharmacie.modifierPharmacie).toHaveBeenCalledWith(
+      "PH001", undefined, null, undefined, undefined, undefined, undefined,
+      5.3, -4, undefined, undefined, undefined, null,
+    );
   });
 
   it("modifierPharmacie: code_pharmacie manquant -> 400", async () => {

@@ -64,6 +64,18 @@ Branche : `fix/prerequis-pwa`
 - `npm start` vérifié avec le `.env` existant (mysql/firebase ok), serveur démarre sur le port configuré.
 - Lancement non possible avec variables purement factices sans la vraie base Firebase/MySQL ; expliqué dans les limites.
 
+## Localisation GPS des pharmacies
+
+- **Correctif** : les inscriptions/créations de pharmacie enregistraient des coordonnées `0,0` par défaut, ou des valeurs de test comme `(-38, 69)` (océan Indien), obligeant à corriger chaque fiche manuellement.
+- **Fichiers modifiés** : `utils/coordonnees.js` (nouveau), `controllers/controller.pharmacie.js`, `models/pharmacie.js`, `routes/routes.pharmacie.js` (documentation Swagger), `tests/pharmacie.test.js`, `tests/pharmacie.model.test.js`.
+- **Règles de validation** (`utils/coordonnees.js`, partagé contrôleur/modèle) : coordonnées obligatoires à la création ; refus des valeurs vides, non numériques, `(0,0)`, hors bornes, hors zone Côte d'Ivoire (`latitude` 4–11, `longitude` -9 à -2) et lat/lon inversées, avec message explicite.
+- **Aucune route supprimée ou ajoutée**, **aucun changement de schéma** (`adresse_pharmacie.latitude` / `longitude` inchangées).
+- **Changement cassant** :
+  - `POST /api/pharmacie/ajouterPharmacie` exige désormais `latitudePharmacie` et `longitudePharmacie` valides en Côte d'Ivoire. Auparavant, leur absence était acceptée et remplacée par `0,0` (201). Désormais : `400` avec `success:false` et message (`Position requise...`, `Coordonnées GPS non renseignées (0,0)...`, `Cette position n'est pas en Côte d'Ivoire...`, `Latitude et longitude semblent inversées...`).
+  - `PUT /api/pharmacie/modifierpharmacie` : les coordonnées restent optionnelles (absentes = inchangées), mais si l'une est fournie, l'autre est obligatoire et les deux doivent être valides en Côte d'Ivoire ; sinon `400`.
+  - Un client existant qui envoyait `0,0` ou omettait les coordonnées à la création doit maintenant fournir la position réelle de la pharmacie.
+- **Tests** : `npm test -- --runInBand` → 4 suites, 47 tests OK (dont rejet coordonnées absentes, `0,0`, hors zone, inversées, création et modification).
+
 ## Changements de comportement visibles par un client existant
 
 - `POST /recoverPassword` : ancien faux succès -> `501`.
