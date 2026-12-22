@@ -57,7 +57,7 @@ mysql -h HOST -P PORT -u USER -p apiassureappci < database/seed.sql
 - `statut` — statuts génériques partagés (1 = Actif, 2 = Inactif).
 - `type_utilisateur` — 3 = Gestionnaire de pharmacie (id codé en dur dans
   `models/pharmacie.js` ; libellé envoyé par la PWA à l'inscription).
-- `villes`, `assurances`.
+- `villes` (principales villes ivoiriennes, ex. Abidjan, Yamoussoukro, Bouaké, San-Pédro), `assurances` (compagnies et mutuelles ivoiriennes, ex. NSIA, AXA, SUNU, SAHAM, Allianz, OLEA, plus « Aucune assurance »).
 
 **Utilisateurs**
 - `utilisateurs` (`code_utilisateur` clé primaire, `numeros_utilisateur` unique,
