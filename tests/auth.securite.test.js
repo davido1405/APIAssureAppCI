@@ -43,7 +43,11 @@ const routesPharmacie = require("../routes/routes.pharmacie");
 const modelUtilisateur = require("../models/utilisateur");
 const modelNewsLetters = require("../models/newsLetters");
 const dataBase = require("../config/db_config.js");
-const { verifierIdentite, verifierProprietairePharmacie } = require("../middleware/auth");
+const {
+  verifierIdentite,
+  verifierProprietairePharmacie,
+  estAdmin,
+} = require("../middleware/auth");
 
 function appAvecUtilisateur(codeUtilisateur) {
   const app = express();
@@ -163,6 +167,36 @@ describe("Sécurité des contrôles d'identité", () => {
       .send({ code_gerant: "USER-1" });
 
     expect(res.status).toBe(400);
+  });
+
+  it.each([["Admin"], ["admin"], ["Administrateur"]])(
+    "estAdmin accepte le rôle %s",
+    async (role) => {
+      const app = express();
+      app.use((req, res, next) => {
+        req.user = { code_utilisateur: "ADMIN-1", type_utilisateur: role };
+        next();
+      });
+      app.get("/admin", estAdmin, (req, res) => res.json({ success: true }));
+
+      const res = await request(app).get("/admin");
+      expect(res.status).toBe(200);
+    },
+  );
+
+  it("estAdmin refuse un utilisateur non administrateur", async () => {
+    const app = express();
+    app.use((req, res, next) => {
+      req.user = {
+        code_utilisateur: "USER-1",
+        type_utilisateur: "Gestionnaire de pharmacie",
+      };
+      next();
+    });
+    app.get("/admin", estAdmin, (req, res) => res.json({ success: true }));
+
+    const res = await request(app).get("/admin");
+    expect(res.status).toBe(403);
   });
 
   it("verifierProprietairePharmacie refuse sans code pharmacie", async () => {

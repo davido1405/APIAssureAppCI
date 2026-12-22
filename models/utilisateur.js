@@ -3,6 +3,14 @@ const logger = require("../logger.js");
 const jwt = require("../config/jwt_manager.js");
 const bcrypt = require("bcrypt");
 class utilisateur {
+  // Seuls ces rôles peuvent être choisis par un visiteur non authentifié.
+  // Tout rôle privilégié (Admin/Administrateur) est refusé à l'inscription.
+  static TYPES_INSCRIPTION_AUTORISES = [
+    "Assuré",
+    "Pharmacien",
+    "Gestionnaire de pharmacie",
+  ];
+
   static randomAlphaNum(length) {
     const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     let result = "";
@@ -34,6 +42,17 @@ class utilisateur {
     ville_utilisateur,
     adresseUtilisateur,
   ) {
+    const typeDemande = String(type_utilisateur || "").trim();
+    if (!utilisateur.TYPES_INSCRIPTION_AUTORISES.includes(typeDemande)) {
+      logger.warn(
+        `Tentative d'inscription avec un type non autorisé: ${typeDemande}`,
+      );
+      return {
+        success: false,
+        message: "Type d'utilisateur non autorisé",
+      };
+    }
+    type_utilisateur = typeDemande;
     const connexion = await dataBase.getConnection();
     logger.info(`Inscription utilisateur...`);
     await connexion.beginTransaction();

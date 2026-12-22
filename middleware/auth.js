@@ -79,8 +79,12 @@ function estAdmin(req, res, next) {
       message: "Authentification requise",
     });
   }
-  const rolesAdmin = ["admin", "Administrateur"];
-  if (!rolesAdmin.includes(req.user.role) && !rolesAdmin.includes(req.user.type_utilisateur)) {
+  // Comparaison insensible à la casse : le seed stocke « Admin » alors que
+  // les anciens jetons pouvaient contenir « admin » ou « Administrateur ».
+  const rolesAdmin = ["admin", "administrateur"];
+  const role = String(req.user.role || "").trim().toLowerCase();
+  const type = String(req.user.type_utilisateur || "").trim().toLowerCase();
+  if (!rolesAdmin.includes(role) && !rolesAdmin.includes(type)) {
     return res.status(403).json({
       success: false,
       message: "Accès réservé aux administrateurs",
