@@ -13,6 +13,18 @@ jest.mock("../models/newsLetters", () => ({
   sabonner: jest.fn(),
   supprimerabonnement: jest.fn(),
 }));
+jest.mock("../models/pharmacie", () => ({
+  ajouterPharmacie: jest.fn(),
+  modifierPharmacie: jest.fn(),
+  mettreAJourStatutGarde: jest.fn(),
+  profilPharmacie: jest.fn(),
+  ajouterAssurance: jest.fn(),
+  rechercherPharmacie: jest.fn(),
+  toutePharmacies: jest.fn(),
+}));
+jest.mock("../services/UploadImages", () => ({
+  uploadFromBuffer: jest.fn(),
+}));
 jest.mock("../config/db_config.js", () => ({
   query: jest.fn(),
   getConnection: jest.fn(),
@@ -27,6 +39,7 @@ jest.mock("../logger", () => ({
 
 const routesUtilisateur = require("../routes/routes.utilisateur");
 const routesNewsLetters = require("../routes/routes.newsLetters");
+const routesPharmacie = require("../routes/routes.pharmacie");
 const modelUtilisateur = require("../models/utilisateur");
 const modelNewsLetters = require("../models/newsLetters");
 const dataBase = require("../config/db_config.js");
@@ -48,6 +61,7 @@ function appAvecUtilisateur(codeUtilisateur) {
   });
   app.use("/api/utilisateur", routesUtilisateur);
   app.use("/api/newsLetters", routesNewsLetters);
+  app.use("/api/pharmacie", routesPharmacie);
   return app;
 }
 
@@ -131,6 +145,24 @@ describe("Sécurité des contrôles d'identité", () => {
 
     expect(res.status).toBe(403);
     expect(modelUtilisateur.envoyerFCMToken).not.toHaveBeenCalled();
+  });
+
+  it("refuse de créer une pharmacie pour un autre code_gerant", async () => {
+    const app = appAvecUtilisateur("USER-1");
+    const res = await request(app)
+      .post("/api/pharmacie/ajouterPharmacie")
+      .send({ code_gerant: "VICTIME" });
+
+    expect(res.status).toBe(403);
+  });
+
+  it("laisse passer la création de pharmacie pour son propre code_gerant", async () => {
+    const app = appAvecUtilisateur("USER-1");
+    const res = await request(app)
+      .post("/api/pharmacie/ajouterPharmacie")
+      .send({ code_gerant: "USER-1" });
+
+    expect(res.status).toBe(400);
   });
 
   it("verifierProprietairePharmacie refuse sans code pharmacie", async () => {

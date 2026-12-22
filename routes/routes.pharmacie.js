@@ -77,6 +77,7 @@ routes.post(
   "/ajouterPharmacie",
   upload.single("photo"),
   upload.verifierContenuImage,
+  verifierIdentite("code_gerant"),
   (req, res) => {
     return controllerPharmacie.ajouterPharmacie(req, res);
   },
