@@ -20,8 +20,6 @@ const { gestionnaireErreurs } = require("./middleware/erreurs");
 
 const app = express();
 
-require("./config/firebase.config");
-
 // Documentation Swagger : exposée UNIQUEMENT hors production.
 // En production, /docs et /api-docs ne sont pas enregistrés du tout -> 404.
 const exposeSwagger = process.env.NODE_ENV !== "production";
@@ -88,7 +86,6 @@ const ROUTES_PUBLIQUES = [
   "^/api/pharmacie/rechercher",
   "^/api/pharmacie$",
   "^/api/assurance$",
-  "^/api/abonnements/forfaits$",
   "^/api/annonces/toutes$",
 ];
 

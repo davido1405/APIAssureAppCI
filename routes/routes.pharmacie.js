@@ -2,24 +2,11 @@ const express = require("express");
 const controllerPharmacie = require("../controllers/controller.pharmacie");
 const upload = require("../middleware/upload");
 const routes = express.Router();
-const { verifierAccesFonctionnalite } = require("../middleware/verifierAcces");
 const { verifierJWT, verifierIdentite, verifierProprietairePharmacie } = require("../middleware/auth");
 const { gestErrUpload } = require("../middleware/erreurs");
 const logger = require("../logger");
 
-// Route protégée - Statistiques avancées (Premium uniquement)
-routes.get(
-  "/statistiques/avancees/:code_pharmacie",
-  // Propriété vérifiée AVANT le contrôle d'abonnement : sinon une requête
-  // visant la pharmacie d'un autre gérant pourrait consommer son quota.
-  verifierProprietairePharmacie(null, "code_pharmacie"),
-  verifierAccesFonctionnalite("STATS_AVANCEES"),
-  (req, res) => {
-    return controllerPharmacie.statistiquesAvancees(req, res);
-  },
-);
 
-//Récupérer le profil de la pharmacie
 /**
  * POST /api/pharmacie/profilpharmacie
  * @summary Récupérer le profil de la pharmacie

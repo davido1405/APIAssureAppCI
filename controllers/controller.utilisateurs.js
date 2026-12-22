@@ -1,6 +1,5 @@
 const express = require("express");
 const modelUtilisateur = require("../models/utilisateur");
-const { messaging } = require("firebase-admin");
 const logger = require("../logger");
 
 class controllerUtilisateur {
@@ -160,34 +159,6 @@ class controllerUtilisateur {
     } catch (error) {
       logger.error(
         `Erreur controller.utilisateurs => envoyerLocalisation erreur: ${error.message}`,
-      );
-    }
-  }
-
-  //Envoyer token
-  static async envoyerFCMToken(req, res) {
-    const { fcm_token, code_utilisateur } = req.body;
-
-    if (!(fcm_token && code_utilisateur)) {
-      return res.status(400).json({
-        success: false,
-        message: "Paramètre manquant. Veuillez vérifier tous les champs",
-      });
-    }
-    try {
-      const resultat = await modelUtilisateur.envoyerFCMToken(
-        code_utilisateur,
-        fcm_token,
-      );
-
-      if (resultat.success) {
-        return res.status(200).json(resultat);
-      } else {
-        return res.status(400).json(resultat);
-      }
-    } catch (error) {
-      logger.error(
-        `Erreur controller.utilisateurs => envoyerFCMToken erreur: ${error.message}`,
       );
     }
   }

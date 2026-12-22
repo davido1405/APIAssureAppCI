@@ -58,134 +58,20 @@ class Annonces {
       const id_type_annonce = typeAnnonce[0].id_type_annonce;
       console.log("✅ Type annonce ID:", id_type_annonce);
 
-      logger.debug(`Récupération de tous les abonnés`);
-      // ✅ 3. Récupérer tous les abonnés avec tokens FCM
-      const [abonnes] = await connexion.query(
-        `SELECT u.fcm_tokens, u.code_utilisateur 
-         FROM utilisateurs u 
-         INNER JOIN newsletter n ON n.code_utilisateur = u.code_utilisateur 
-         WHERE n.code_pharmacie = ? 
-           AND u.fcm_tokens IS NOT NULL 
-           AND u.fcm_tokens != ''`,
-        [code_pharmacie],
-      );
-
-      console.log(`📱 ${abonnes.length} abonné(s) avec token FCM`);
-
-      // ✅ 4. Envoyer les notifications push
-      let nb_notifications_envoyees = 0;
-      let nb_notifications_recues = 0;
-
-      if (abonnes.length > 0) {
-        // Importer le service Firebase
-        const { messaging } = require("../config/firebase.config");
-
-        // Préparer les tokens
-        const tokens = [];
-        for (const abonne of abonnes) {
-          if (abonne.fcm_tokens) {
-            const tokensArray = abonne.fcm_tokens
-              .split(",")
-              .map((t) => t.trim());
-            tokens.push(...tokensArray);
-          }
-        }
-
-        console.log(`📤 Envoi à ${tokens.length} token(s)`);
-        logger.debug(`Envoi de l'annonce à ${tokens.length} abonnés`);
-        if (tokens.length > 0) {
-          // Préparer le payload
-          const payload = {
-            notification: {
-              title: `${pharmacie[0].nom_pharmacie} - ${titre}`,
-              body: contenu.substring(0, 240),
-            },
-            data: {
-              type: "annonce",
-              pharmacie_code: code_pharmacie, // ✅ Variable maintenant accessible
-              id_type_annonce: id_type_annonce.toString(), // ✅ Variable maintenant accessible
-            },
-            android: {
-              priority: type_annonce === "Urgence" ? "high" : "normal",
-              notification: {
-                sound: "default",
-                channelId: "annonces",
-              },
-            },
-            apns: {
-              payload: {
-                aps: {
-                  sound: "default",
-                  badge: 1,
-                },
-              },
-            },
-          };
-
-          // Envoyer en batch (500 max)
-          const batchSize = 500;
-          for (let i = 0; i < tokens.length; i += batchSize) {
-            const batch = tokens.slice(i, i + batchSize);
-
-            try {
-              const response = await messaging.sendEachForMulticast({
-                ...payload,
-                tokens: batch,
-              });
-
-              nb_notifications_envoyees += batch.length;
-              nb_notifications_recues += response.successCount;
-
-              console.log(
-                `✅ Batch: ${response.successCount}/${batch.length} envoyés`,
-              );
-            } catch (error) {
-              console.error("❌ Erreur envoi batch:", error);
-            }
-          }
-        }
-      }
-
       logger.debug(`Enregistrement de l'annonce...`);
       const [result1] = await connexion.query(
-        // ✅ Ajout de la destructuration [result]
         "INSERT INTO annonce(titre, contenu, code_pharmacie, date_publication, id_type_annonce) VALUES(?, ?, ?, NOW(), ?)",
         [titre, contenu, code_pharmacie, id_type_annonce],
       );
 
-      let result;
-
-      logger.debug(`Enregistrement dans notifications pour chaque abonné`);
-      for (const abonne of abonnes) {
-        console.log(abonne.code_utilisateur);
-        // ✅ 5. Enregistrer l'annonce en BD
-        [result] = await connexion.query(
-          // ✅ Ajout de la destructuration [result]
-          "INSERT INTO notifications(id_annonce,titre, contenu, code_pharmacie, date_publication, id_type_annonce,code_utilisateur) VALUES(?,?, ?, ?, NOW(), ?,?)",
-          [
-            result1.insertId,
-            titre,
-            contenu,
-            code_pharmacie,
-            id_type_annonce,
-            abonne.code_utilisateur,
-          ],
-        );
-      }
-
-      //console.log("✅ Annonce enregistrée (ID:", result.insertId, ")");
-
-      // ✅ 6. Commit de la transaction
+      // ✅ Commit de la transaction
       await connexion.commit();
 
-      logger.debug(`Annonce envoyées à tous les abonnés`);
+      logger.debug(`Annonce enregistrée avec succès`);
       return {
         success: true,
         message: "Annonce envoyée avec succès",
-        id_annonce: result.insertId || null, // ✅ Variable maintenant accessible
-        nb_abonnes: abonnes.length,
-        nb_notifications_envoyees,
-        nb_notifications_recues,
+        id_annonce: result1.insertId || null,
       };
     } catch (error) {
       logger.error(`Erreur lors de l'envoie de l'annonce`);
@@ -232,10 +118,10 @@ class Annonces {
          FROM annonce a
          INNER JOIN type_annonce ta ON a.id_type_annonce = ta.id_type_annonce
          INNER JOIN utilisateur_gerant ug ON ug.code_pharmacie=a.code_pharmacie
-         WHERE ug.code_utilisateur = ? AND a.id_type_annonce LIKE ?
+         WHERE ug.code_utilisateur = ?
          ORDER BY a.date_publication DESC
          LIMIT ?`,
-        [code_gerant, 7, limit],
+        [code_gerant, limit],
       );
 
       logger.debug(`Annonces récupérées avec succès`);

@@ -4,9 +4,6 @@ const logger = require("../logger.js");
 
 const { degreesToRadians, distance } = require("../utils/calculdistances.js");
 
-const notificationPush = require("../services/NotificationService.js");
-const { log } = require("winston");
-
 class Pharmacie {
   static randomAlphaNum(length) {
     const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
@@ -1178,11 +1175,9 @@ GROUP BY
         `
       SELECT 
         (SELECT COUNT(*) FROM vues_pharmacie WHERE code_pharmacie = ?) as total_vues,
-        (SELECT COUNT(*) FROM newsletter WHERE code_pharmacie = ? AND id_statut = 1) as total_abonnes,
-        (SELECT COUNT(*) FROM annonce WHERE code_pharmacie = ? AND id_statut = 1) as annonces_actives,
-        (SELECT COUNT(*) FROM newsletter WHERE code_pharmacie = ?) as newsletters_envoyees
+        (SELECT COUNT(*) FROM annonce WHERE code_pharmacie = ? AND id_statut = 1) as annonces_actives
     `,
-        [code_pharmacie, code_pharmacie, code_pharmacie, code_pharmacie],
+        [code_pharmacie, code_pharmacie],
       );
 
       // 2. Vues par jour (7 derniers jours)
@@ -1200,22 +1195,7 @@ GROUP BY
         [code_pharmacie],
       );
 
-      // 3. Évolution abonnés (6 derniers mois)
-      const [evolutionAbonnes] = await connexion.query(
-        `
-      SELECT 
-        DATE_FORMAT(date_abonnement, '%Y-%m') as mois,
-        COUNT(*) as nouveaux_abonnes
-      FROM newsletter
-      WHERE code_pharmacie = ?
-        AND date_abonnement >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)
-      GROUP BY DATE_FORMAT(date_abonnement, '%Y-%m')
-      ORDER BY mois
-    `,
-        [code_pharmacie],
-      );
-
-      // 5. Assurances acceptées
+      // 3. Assurances acceptées
       const [assurances] = await connexion.query(
         `
       SELECT 
@@ -1231,8 +1211,6 @@ GROUP BY
       return {
         stats_base: statsBase[0],
         vues_par_jour: vuesParJour,
-        evolution_abonnes: evolutionAbonnes,
-        top_annonces: topAnnonces,
         assurances: assurances,
       };
     } catch (error) {
@@ -1273,46 +1251,6 @@ GROUP BY
           success: false,
           message: "Pharmacie introuvable",
         };
-      }
-      logger.debug(
-        `Récupération des infos de la pharmacie ainsi que le fcm_token des abonnés`,
-      );
-      // Récupérer tous les abonnés de la pharmacie et son nom
-      const [infos] = await connexion.query(
-        `SELECT 
-    u.fcm_tokens as token,
-    p.nom_pharmacie 
-   FROM utilisateurs u 
-   INNER JOIN newsletter as n ON n.code_utilisateur = u.code_utilisateur 
-   INNER JOIN pharmacie as p ON p.code_pharmacie = n.code_pharmacie 
-   WHERE n.code_pharmacie = ? 
-   AND u.fcm_tokens IS NOT NULL`,
-        [code_pharmacie],
-      );
-
-      if (infos.length > 0) {
-        const nomPharmacie = infos[0].nom_pharmacie; // ✅ Récupérer le nom une seule fois
-
-        logger.debug(`Envoie des notifications aux différents abonné...`);
-        for (const info of infos) {
-          // ✅ "of" au lieu de "in"
-          console.log("Envoi notification à:", info.token);
-
-          const notificationData = {
-            titre: "Mise à jour statut de garde",
-            message: est_de_garde
-              ? `La pharmacie ${nomPharmacie} est actuellement de garde`
-              : `La pharmacie ${nomPharmacie} n'est plus de garde`,
-            type: "Information",
-          };
-
-          await notificationPush.envoyerNotificationUnique(
-            notificationData,
-            info.token,
-          );
-        }
-
-        logger.debug(`✅ ${infos.length} notification(s) envoyée(s)`);
       }
       logger.debug(
         `${est_de_garde ? "Pharmacie marquée comme de garde" : "Pharmacie marquée comme n'étant plus de garde"}`,

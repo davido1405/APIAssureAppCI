@@ -20,7 +20,7 @@ const { verifierIdentite } = require("../middleware/auth");
 
 /**
  * POST /api/annonces/envoyer
- * @summary Envoyer une annonce avec notification push aux abonnés
+ * @summary Envoyer une annonce aux patients
  * @tags Annonces
  * @param {Annonce} request.body.required - Données de l'annonce à envoyer
  * @return {object} 200 - Annonce envoyée avec succès
@@ -37,10 +37,7 @@ const { verifierIdentite } = require("../middleware/auth");
  * {
  *   "success": true,
  *   "message": "Annonce envoyée avec succès",
- *   "id_annonce": 42,
- *   "nb_abonnes": 150,
- *   "nb_notifications_envoyees": 150,
- *   "nb_notifications_recues": 145
+ *   "id_annonce": 42
  * }
  */
 routes.post("/envoyer", verifierIdentite("code_gerant"), controllerAnnonce.envoyerAnnonce);

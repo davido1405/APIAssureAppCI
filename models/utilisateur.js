@@ -1,8 +1,6 @@
 const dataBase = require("../config/db_config.js");
 const logger = require("../logger.js");
 const jwt = require("../config/jwt_manager.js");
-const { log } = require("winston");
-const { messaging } = require("firebase-admin");
 const bcrypt = require("bcrypt");
 class utilisateur {
   static randomAlphaNum(length) {
@@ -215,7 +213,7 @@ class utilisateur {
     const connexion = await dataBase.getConnection();
     try {
       const requete = await connexion.query(
-        "SELECT u.code_utilisateur,u.nom_utilisateur,u.prenom_utilisateur,u.numeros_utilisateur,u.password_hash,u.fcm_tokens,t.libelle_type_utilisateur,a.nom_assurance,ad.adresse_fournit,v.nom_ville as ville_utilisateur FROM utilisateurs as u INNER JOIN type_utilisateur as t ON t.id_type_utilisateur=u.id_type_utilisateur LEFT JOIN assurances as a ON a.id_assurance=u.id_assurance LEFT JOIN adresse_utilisateur as ad ON ad.id_adresse=u.id_adresse INNER JOIN villes as v ON v.id_ville=ad.id_ville WHERE numeros_utilisateur=?",
+        "SELECT u.code_utilisateur,u.nom_utilisateur,u.prenom_utilisateur,u.numeros_utilisateur,u.password_hash,t.libelle_type_utilisateur,a.nom_assurance,ad.adresse_fournit,v.nom_ville as ville_utilisateur FROM utilisateurs as u INNER JOIN type_utilisateur as t ON t.id_type_utilisateur=u.id_type_utilisateur LEFT JOIN assurances as a ON a.id_assurance=u.id_assurance LEFT JOIN adresse_utilisateur as ad ON ad.id_adresse=u.id_adresse INNER JOIN villes as v ON v.id_ville=ad.id_ville WHERE numeros_utilisateur=?",
         [numeroUtilisateur],
       );
       const utilisateur = requete[0][0];
@@ -358,7 +356,7 @@ class utilisateur {
         `Récupération du profil... =>utilisateur: ${code_utilisateur}`,
       );
       const requete = await connexion.query(
-        "SELECT u.code_utilisateur,u.nom_utilisateur,u.prenom_utilisateur,u.numeros_utilisateur,u.fcm_tokens,t.libelle_type_utilisateur,a.nom_assurance,ad.adresse_fournit,v.nom_ville as ville_utilisateur FROM utilisateurs as u INNER JOIN type_utilisateur as t ON t.id_type_utilisateur=u.id_type_utilisateur LEFT JOIN assurances as a ON a.id_assurance=u.id_assurance LEFT JOIN adresse_utilisateur as ad ON ad.id_adresse=u.id_adresse LEFT JOIN villes as v ON v.id_ville=ad.id_ville WHERE u.code_utilisateur=?",
+        "SELECT u.code_utilisateur,u.nom_utilisateur,u.prenom_utilisateur,u.numeros_utilisateur,t.libelle_type_utilisateur,a.nom_assurance,ad.adresse_fournit,v.nom_ville as ville_utilisateur FROM utilisateurs as u INNER JOIN type_utilisateur as t ON t.id_type_utilisateur=u.id_type_utilisateur LEFT JOIN assurances as a ON a.id_assurance=u.id_assurance LEFT JOIN adresse_utilisateur as ad ON ad.id_adresse=u.id_adresse LEFT JOIN villes as v ON v.id_ville=ad.id_ville WHERE u.code_utilisateur=?",
         [code_utilisateur],
       );
       const utilisateur = requete[0][0];
@@ -615,61 +613,6 @@ class utilisateur {
       return {
         success: false,
         message: "Impossible d'envoyer la position de l'utilisateur",
-      };
-    } finally {
-      connexion.release();
-    }
-  }
-
-  //Envoyer FCM token
-  static async envoyerFCMToken(code_utilisateur, fcm_tokens) {
-    const connexion = await dataBase.getConnection();
-
-    logger.info(
-      `Tentantive d'envoi FCM Token... utilisateur: ${code_utilisateur}`,
-    );
-    try {
-      //Vérifier l'existance de l'utilisateur
-
-      logger.debug(
-        `Vérification existance utilisateur... => utilisateur: ${code_utilisateur}`,
-      );
-      const verif1 = await connexion.query(
-        "SELECT code_utilisateur FROM utilisateurs WHERE code_utilisateur=?",
-        [code_utilisateur],
-      );
-
-      if (verif1[0].length == 0) {
-        logger.warn(
-          `Aucun utilisateur trouvé utilisateur: ${code_utilisateur}`,
-        );
-        return {
-          success: false,
-          message: "Aucun utilisateur trouvé. Veuillez vous inscrire",
-        };
-      }
-
-      logger.info("Enregristement du FCM Token...");
-      //Metter à jour le FCM token
-      const majToken = await connexion.query(
-        "UPDATE utilisateurs set fcm_tokens=? WHERE code_utilisateur=?",
-        [fcm_tokens, code_utilisateur],
-      );
-
-      if (majToken) {
-        logger.info("FCM Token enregistré avec succès!");
-        return {
-          success: true,
-          message: "FCM Tokens mis à jour avec succès !",
-        };
-      }
-    } catch (error) {
-      logger.error(
-        `Erreur lors de l'envoie du FCM Token. Erreur: ${error.message}`,
-      );
-      return {
-        success: false,
-        message: "Une erreur s'est produite",
       };
     } finally {
       connexion.release();

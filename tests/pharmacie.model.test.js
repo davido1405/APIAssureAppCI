@@ -13,7 +13,6 @@ jest.mock("../utils/calculdistances.js", () => ({
   degreesToRadians: jest.fn(),
   distance: jest.fn(),
 }));
-jest.mock("../services/NotificationService.js", () => ({}));
 
 const dataBase = require("../config/db_config.js");
 const Pharmacie = require("../models/pharmacie");

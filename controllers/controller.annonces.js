@@ -1,6 +1,5 @@
 const express = require("express");
 const modelAnnonces = require("../models/annonces");
-const modelAbonnement = require("../models/abonnements");
 const logger = require("../logger");
 
 class controllerAnnonces {
@@ -18,11 +17,6 @@ class controllerAnnonces {
           message: "Tous les champs sont requis",
         });
       }
-
-      await modelAbonnement.verifierAccesFonctionnalite(
-        code_gerant,
-        type_annonce.toLowerCase() != "annonces" ? "NEWSLETTER" : "ANNONCES",
-      );
 
       const resultat = await modelAnnonces.envoyerAnnonce(
         titre,
