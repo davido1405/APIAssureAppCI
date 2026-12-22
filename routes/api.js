@@ -8,4 +8,6 @@ router.use("/assurance", require("./routes.assurances"));
 
 router.use("/utilisateur", require("./routes.utilisateur"));
 
+router.use("/newsLetters", require("./routes.newsLetters"));
+
 module.exports = router;

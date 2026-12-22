@@ -618,5 +618,64 @@ class utilisateur {
       connexion.release();
     }
   }
+
+  //Envoyer le token FCM de l'utilisateur mobile
+  static async envoyerFCMToken(code_utilisateur, fcm_tokens) {
+    if (!code_utilisateur || !fcm_tokens) {
+      return {
+        success: false,
+        message: "Paramètre manquant. Veuillez vérifier tous les champs",
+      };
+    }
+
+    let connexion;
+    logger.info(
+      `Tentative d'envoi FCM Token... utilisateur: ${code_utilisateur}`,
+    );
+    try {
+      connexion = await dataBase.getConnection();
+      logger.debug(
+        `Vérification existence utilisateur... => utilisateur: ${code_utilisateur}`,
+      );
+      const [utilisateurs] = await connexion.query(
+        "SELECT code_utilisateur FROM utilisateurs WHERE code_utilisateur=?",
+        [code_utilisateur],
+      );
+
+      if (!utilisateurs || utilisateurs.length === 0) {
+        logger.warn(
+          `Aucun utilisateur trouvé utilisateur: ${code_utilisateur}`,
+        );
+        return {
+          success: false,
+          message: "Aucun utilisateur trouvé. Veuillez vous inscrire",
+        };
+      }
+
+      logger.info("Enregistrement du FCM Token...");
+      await connexion.query(
+        "UPDATE utilisateurs SET fcm_tokens=? WHERE code_utilisateur=?",
+        [fcm_tokens, code_utilisateur],
+      );
+
+      logger.info("FCM Token enregistré avec succès!");
+      return {
+        success: true,
+        message: "FCM Tokens mis à jour avec succès !",
+      };
+    } catch (error) {
+      logger.error(
+        `Erreur lors de l'envoi du FCM Token. Erreur: ${error.message}`,
+      );
+      return {
+        success: false,
+        message: "Une erreur s'est produite",
+      };
+    } finally {
+      if (connexion) {
+        connexion.release();
+      }
+    }
+  }
 }
 module.exports = utilisateur;

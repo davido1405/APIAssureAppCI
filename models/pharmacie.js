@@ -3,6 +3,7 @@ const dataBase = require("../config/db_config.js");
 const logger = require("../logger.js");
 
 const { degreesToRadians, distance } = require("../utils/calculdistances.js");
+const notificationPush = require("../services/NotificationService.js");
 const {
   estVide,
   analyserCoordonnees,
@@ -1190,6 +1191,70 @@ GROUP BY
           message: "Pharmacie introuvable",
         };
       }
+
+      // Notifier les utilisateurs mobiles abonnés à cette pharmacie.
+      // Une erreur Firebase ne doit pas remettre en cause la mise à jour du statut.
+      try {
+        logger.debug(
+          `Récupération des abonnés et de leurs tokens FCM pour la pharmacie: ${code_pharmacie}`,
+        );
+        const [abonnes] = await connexion.query(
+          `SELECT u.fcm_tokens as token, p.nom_pharmacie
+           FROM utilisateurs u
+           INNER JOIN newsletter n ON n.code_utilisateur = u.code_utilisateur
+           INNER JOIN pharmacie p ON p.code_pharmacie = n.code_pharmacie
+           WHERE n.code_pharmacie = ?
+             AND n.id_statut = 1
+             AND u.fcm_tokens IS NOT NULL
+             AND u.fcm_tokens != ''`,
+          [code_pharmacie],
+        );
+
+        if (Array.isArray(abonnes) && abonnes.length > 0) {
+          const nomPharmacie = abonnes[0].nom_pharmacie;
+          const tokens = Array.from(
+            new Set(
+              abonnes.flatMap((abonne) =>
+                String(abonne.token || "")
+                  .split(",")
+                  .map((token) => token.trim())
+                  .filter(Boolean),
+              ),
+            ),
+          );
+
+          if (tokens.length > 0) {
+            const resultatNotification =
+              await notificationPush.envoyerNotificationMultiple(
+                {
+                  titre: "Mise à jour statut de garde",
+                  message: est_de_garde
+                    ? `La pharmacie ${nomPharmacie} est actuellement de garde`
+                    : `La pharmacie ${nomPharmacie} n'est plus de garde`,
+                  type: "Information",
+                  data: {
+                    code_pharmacie,
+                    est_de_garde: est_de_garde ? "true" : "false",
+                  },
+                },
+                tokens,
+              );
+            if (
+              resultatNotification &&
+              resultatNotification.success === false
+            ) {
+              logger.warn(
+                `Notification push non envoyée pour la pharmacie ${code_pharmacie}: ${resultatNotification.message}`,
+              );
+            }
+          }
+        }
+      } catch (notificationError) {
+        logger.error(
+          `Erreur lors de la notification des abonnés de la pharmacie ${code_pharmacie}: ${notificationError.message}`,
+        );
+      }
+
       logger.debug(
         `${est_de_garde ? "Pharmacie marquée comme de garde" : "Pharmacie marquée comme n'étant plus de garde"}`,
       );

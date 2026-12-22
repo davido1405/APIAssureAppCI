@@ -76,14 +76,33 @@ Branche : `fix/prerequis-pwa`
   - Un client existant qui envoyait `0,0` ou omettait les coordonnées à la création doit maintenant fournir la position réelle de la pharmacie.
 - **Tests** : `npm test -- --runInBand` → 4 suites, 47 tests OK (dont rejet coordonnées absentes, `0,0`, hors zone, inversées, création et modification).
 
+## Abonnement mobile et notifications push (statut de garde)
+
+- **Objectif** : conserver les notifications push mobiles lors de la mise à jour du statut de garde et l'abonnement mobile d'un utilisateur à une pharmacie, sans gestion des abonnés côté pharmacie.
+- **Routes restaurées** :
+  - `PUT /api/utilisateur/envoyerFCMT` : enregistre le token FCM (`fcm_token`, `code_utilisateur`).
+  - `POST /api/newsLetters/abonnement` : liste les abonnements de l'utilisateur (`codeUtilisateur`).
+  - `POST /api/newsLetters/sabonner` : abonne l'utilisateur à une pharmacie (`codePharmacie`, `codeUtilisateur`).
+  - `DELETE /api/newsLetters/supprimerabonnement` : supprime l'abonnement de l'utilisateur à une pharmacie.
+- **Comportement rétabli** : `PUT /api/pharmacie/modifierstatutgarde` met à jour `pharmacie.est_de_garde` puis notifie les utilisateurs abonnés actifs (`newsletter.id_statut = 1`) ayant un `utilisateurs.fcm_tokens`. Les tokens séparés par des virgules sont gérés et dédupliqués. Un échec Firebase est journalisé sans annuler la mise à jour du statut.
+- **Aucune route pharmacie de gestion des abonnés** : la pharmacie ne liste/ajoute/supprime pas ses abonnés ; elle met simplement à jour ses informations et son statut de garde.
+- **Fichiers ajoutés/restaurés** : `config/firebase.config.js` (initialisation paresseuse, `FIREBASE_SERVICE_ACCOUNT` ou `serviceAccountKey.json`), `services/NotificationService.js`, `models/newsLetters.js`, `controllers/controller.newsLetters.js`, `routes/routes.newsLetters.js`.
+- **Fichiers modifiés** : `routes/api.js` (montage `/newsLetters`), `routes/routes.utilisateur.js`, `controllers/controller.utilisateurs.js`, `models/utilisateur.js` (`envoyerFCMToken`), `models/pharmacie.js` (envoi push après mise à jour du statut de garde), `.env.example`.
+- **Schéma (`database/schema.sql`)** : ajout de la table `newsletter` et de la colonne `utilisateurs.fcm_tokens` (13 tables). Aucune table `notifications` d'annonces ni table de forfaits/paiements restaurée.
+- **Changement cassant** : aucun pour les routes existantes ; les routes restaurées retrouvent leurs chemins et formats de réponse historiques (codes HTTP 200 pour les routes newsLetters, 200/400 pour `envoyerFCMT`). Les clients existants doivent envoyer `FIREBASE_SERVICE_ACCOUNT` ou fournir `serviceAccountKey.json` pour recevoir effectivement les push ; sans configuration Firebase, l'API démarre et met à jour le statut normalement mais les push sont indisponibles.
+- **Dépendance** : `firebase-admin` (`^13.7.0`) réintroduite dans `package.json` (ajout ciblé ; les modifications locales non liées du fichier ne sont pas committées). `npm-shrinkwrap.json` n'est pas modifié dans ce commit : il devra être régénéré (`npm install firebase-admin`) lors du déploiement.
+- **Tests ajoutés** : `tests/newsLetters.routes.test.js`, `tests/newsLetters.model.test.js`, `tests/notification.service.test.js`, `tests/pharmacie.garde.test.js`, `tests/utilisateur.fcm.model.test.js` ; `tests/utilisateur.routes.test.js` complété.
+- **Vérification** : `npm.cmd test -- --runInBand` → 9 suites, 74 tests OK ; `node --check` OK.
+
 ## Changements de comportement visibles par un client existant
 
 - `POST /recoverPassword` : ancien faux succès -> `501`.
 - `error` et `error.message` non exposés en production pour les `catch` de `ajouterPharmacie`, `modifierPharmacie` (et upload).
 - Horaires : `ajouterPharmacie` attend et persiste maintenant les trois horaires (`horaires_en_semaine`, `horaires_samedi`, `horaires_dimanche`) au lieu de `horraires_ouverture` (champ conservé pour compatibilité).
-- `PUT /modifierstatutgarde` : aucune route supprimée ; comportement inchangé.
+- `PUT /modifierstatutgarde` : envoie de nouveau des notifications push aux abonnés mobiles (voir section dédiée).
+- `PUT /api/utilisateur/envoyerFCMT` et `/api/newsLetters/*` : routes restaurées avec leurs chemins historiques.
 
 ## Non vérifié
 
-- Tout ce qui nécessite la vraie base MySQL/Cloudinary/Firebase (requêtes SQL, persistence réelle). Les tests mockent `models/pharmacie`, `services/UploadImages` et `logger`.
+- Tout ce qui nécessite la vraie base MySQL/Cloudinary/Firebase (requêtes SQL, persistence réelle, envoi FCM réel). Les tests mockent la base, Firebase et `services/NotificationService`.
 - Validation Swagger UI manuelle non réalisée au-delà du contrôle automatique de `/api-docs` (aucun bandeau d'erreur).

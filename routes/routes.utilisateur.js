@@ -151,4 +151,24 @@ routes.post("/recoverPassword", (req, res) => {
 routes.post("/ajouterAssurance", verifierIdentite("codeUtilisateur"), (req, res) => {
   return controllerUtilisateur.ajouterAssurance(req, res);
 });
+
+//Envoyer le token FCM de l'utilisateur mobile
+/**
+ * @typedef {object} envoyerFCMTBody
+ * @property {string} fcm_token.required - Le FCM Token de l'utilisateur
+ * @property {string} code_utilisateur.required - Code de l'utilisateur dont on veut mettre à jour le FCM token
+ */
+/**
+ * PUT /api/utilisateur/envoyerFCMT
+ * @summary Envoyer le FCM token pour les notifications push
+ * @tags Utilisateur
+ * @param {envoyerFCMTBody} request.body.required - FCM token et code utilisateur
+ * @return {object} 200 - FCM Token envoyé avec succès
+ * @return {object} 400 - Impossible de trouver l'utilisateur ou paramètre manquant
+ * @return {object} 500 - Erreur serveur
+ */
+routes.put("/envoyerFCMT", verifierIdentite("code_utilisateur"), (req, res) => {
+  return controllerUtilisateur.envoyerFCMToken(req, res);
+});
+
 module.exports = routes;

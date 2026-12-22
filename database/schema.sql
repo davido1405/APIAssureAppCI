@@ -15,6 +15,7 @@ SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
 DROP TABLE IF EXISTS utilisateur_gerant;
+DROP TABLE IF EXISTS newsletter;
 DROP TABLE IF EXISTS pharmacie_assurance;
 DROP TABLE IF EXISTS adresse_pharmacie;
 DROP TABLE IF EXISTS horaires_ouverture;
@@ -81,6 +82,7 @@ CREATE TABLE utilisateurs (
   id_type_utilisateur  INT NOT NULL,
   id_assurance         INT NULL,
   id_adresse           INT NULL,              -- référence logique vers adresse_utilisateur.id_adresse
+  fcm_tokens           TEXT NULL,             -- token(s) FCM pour les notifications push (séparés par des virgules)
   date_inscription     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (code_utilisateur),
   UNIQUE KEY uq_utilisateurs_numero (numeros_utilisateur),
@@ -187,6 +189,23 @@ CREATE TABLE utilisateur_gerant (
   CONSTRAINT fk_gerant_user FOREIGN KEY (code_utilisateur) REFERENCES utilisateurs (code_utilisateur) ON DELETE CASCADE,
   CONSTRAINT fk_gerant_pharmacie FOREIGN KEY (code_pharmacie) REFERENCES pharmacie (code_pharmacie) ON DELETE CASCADE,
   CONSTRAINT fk_gerant_statut FOREIGN KEY (id_statut) REFERENCES statut (id_statut)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Abonnements des utilisateurs mobiles aux pharmacies (notifications push).
+-- La pharmacie ne gère pas ces abonnés : seuls les utilisateurs s'abonnent/se désabonnent.
+CREATE TABLE newsletter (
+  id_newsletter    INT AUTO_INCREMENT NOT NULL,
+  code_utilisateur VARCHAR(50) NOT NULL,
+  code_pharmacie   VARCHAR(50) NOT NULL,
+  date_abonnement  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  id_statut        INT NOT NULL DEFAULT 1,
+  PRIMARY KEY (id_newsletter),
+  KEY idx_newsletter_user (code_utilisateur),
+  KEY idx_newsletter_pharmacie (code_pharmacie),
+  KEY idx_newsletter_statut (id_statut),
+  CONSTRAINT fk_newsletter_user FOREIGN KEY (code_utilisateur) REFERENCES utilisateurs (code_utilisateur) ON DELETE CASCADE,
+  CONSTRAINT fk_newsletter_pharmacie FOREIGN KEY (code_pharmacie) REFERENCES pharmacie (code_pharmacie) ON DELETE CASCADE,
+  CONSTRAINT fk_newsletter_statut FOREIGN KEY (id_statut) REFERENCES statut (id_statut)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 
