@@ -16,11 +16,31 @@ const dataBase = require("../config/db_config.js");
  *      Flutter qui n'envoie pas encore le token).
  *
  * Variables d'environnement :
- *  - AUTH_STRICT_MODE : "false" pour désactiver le contrôle (mode compatibilité).
+ *  - AUTH_STRICT_MODE : "false" pour désactiver le contrôle (mode compatibilité)
+ *                       uniquement hors production. En production, le mode
+ *                       strict est toujours imposé, même si la variable vaut
+ *                       "false" (garde-fou contre une configuration erronée).
  *                       Toute autre valeur, ou absence de variable, active le
  *                       mode strict.
  *  - JWT_KEY : secret de signature (déjà utilisé par jwt_manager).
  */
+
+let avertissementStrictProdEmis = false;
+
+function estModeStrict() {
+  const compatibiliteDemandee = process.env.AUTH_STRICT_MODE === "false";
+  const estProduction = process.env.NODE_ENV === "production";
+  if (compatibiliteDemandee && estProduction) {
+    if (!avertissementStrictProdEmis) {
+      logger.warn(
+        "AUTH_STRICT_MODE=false ignoré en production : le mode strict est imposé",
+      );
+      avertissementStrictProdEmis = true;
+    }
+    return true;
+  }
+  return !compatibiliteDemandee;
+}
 
 function verifierJWT(req, res, next) {
   const authHeader = req.headers["authorization"];
@@ -30,8 +50,9 @@ function verifierJWT(req, res, next) {
     token = authHeader.split(" ")[1];
   }
 
-  // Strict par défaut : seule AUTH_STRICT_MODE=false désactive le contrôle.
-  const strictMode = process.env.AUTH_STRICT_MODE !== "false";
+  // Strict par défaut : seule AUTH_STRICT_MODE=false (hors production)
+  // désactive le contrôle.
+  const strictMode = estModeStrict();
 
   if (!token) {
     if (strictMode) {
@@ -247,6 +268,7 @@ function verifierProprietairePharmacie(champBody, champParam, champQuery) {
 module.exports = {
   verifierJWT,
   estAdmin,
+  estModeStrict,
   verifierIdentite,
   verifierProprietairePharmacie,
 };

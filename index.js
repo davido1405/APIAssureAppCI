@@ -99,9 +99,10 @@ function estRoutePublique(url) {
 
 // Middleware d'authentification JWT (mode STRICT par défaut).
 // Les routes publiques sont exemptées. Sur toutes les autres routes, un jeton
-// valide est exigé. Seule la variable AUTH_STRICT_MODE=false rétablit le mode
-// compatibilité (période de transition pour l'app Flutter qui n'envoie pas
-// encore le token).
+// valide est exigé. Hors production uniquement, AUTH_STRICT_MODE=false
+// rétablit le mode compatibilité (période de transition pour les clients
+// historiques qui n'envoient pas encore le token). En production, le mode
+// strict est toujours imposé (voir middleware/auth.js).
 app.use("/api", (req, res, next) => {
   if (estRoutePublique(req.originalUrl)) {
     return next();

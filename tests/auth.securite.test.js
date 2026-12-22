@@ -44,9 +44,11 @@ const modelUtilisateur = require("../models/utilisateur");
 const modelNewsLetters = require("../models/newsLetters");
 const dataBase = require("../config/db_config.js");
 const {
+  verifierJWT,
   verifierIdentite,
   verifierProprietairePharmacie,
   estAdmin,
+  estModeStrict,
 } = require("../middleware/auth");
 
 function appAvecUtilisateur(codeUtilisateur) {
@@ -197,6 +199,38 @@ describe("Sécurité des contrôles d'identité", () => {
 
     const res = await request(app).get("/admin");
     expect(res.status).toBe(403);
+  });
+
+  it("force le mode strict en production même si AUTH_STRICT_MODE=false", async () => {
+    const ancienEnv = process.env.NODE_ENV;
+    const ancienStrict = process.env.AUTH_STRICT_MODE;
+    process.env.NODE_ENV = "production";
+    process.env.AUTH_STRICT_MODE = "false";
+    try {
+      expect(estModeStrict()).toBe(true);
+      const app = express();
+      app.get("/protege", verifierJWT, (req, res) =>
+        res.json({ success: true }),
+      );
+      const res = await request(app).get("/protege");
+      expect(res.status).toBe(401);
+    } finally {
+      process.env.NODE_ENV = ancienEnv;
+      process.env.AUTH_STRICT_MODE = ancienStrict;
+    }
+  });
+
+  it("autorise le mode compatibilité uniquement hors production", () => {
+    const ancienEnv = process.env.NODE_ENV;
+    const ancienStrict = process.env.AUTH_STRICT_MODE;
+    process.env.NODE_ENV = "development";
+    process.env.AUTH_STRICT_MODE = "false";
+    try {
+      expect(estModeStrict()).toBe(false);
+    } finally {
+      process.env.NODE_ENV = ancienEnv;
+      process.env.AUTH_STRICT_MODE = ancienStrict;
+    }
   });
 
   it("verifierProprietairePharmacie refuse sans code pharmacie", async () => {
