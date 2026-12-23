@@ -1,18 +1,24 @@
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
 function chargerDb(env) {
   jest.resetModules();
   const anciens = { ...process.env };
-  Object.assign(process.env, env);
   const mysql = require("mysql2");
   const pool = {
     getConnection: jest.fn((cb) => cb(null, { release: jest.fn() })),
     promise: jest.fn(() => ({ query: jest.fn() })),
   };
   const spy = jest.spyOn(mysql, "createPool").mockReturnValue(pool);
-  require("../config/db_config.js");
-  const options = spy.mock.calls[0][0];
-  spy.mockRestore();
-  process.env = anciens;
-  return options;
+  try {
+    Object.assign(process.env, env);
+    require("../config/db_config.js");
+    return spy.mock.calls[0][0];
+  } finally {
+    spy.mockRestore();
+    process.env = anciens;
+  }
 }
 
 describe("Configuration MySQL sécurisée", () => {
@@ -44,7 +50,10 @@ describe("Configuration MySQL sécurisée", () => {
   it("active TLS vérifié en production", () => {
     const options = chargerDb({ ...envBase, NODE_ENV: "production" });
     expect(options.ssl).toEqual(
-      expect.objectContaining({ rejectUnauthorized: true }),
+      expect.objectContaining({
+        rejectUnauthorized: true,
+        minVersion: "TLSv1.2",
+      }),
     );
   });
 
@@ -58,5 +67,42 @@ describe("Configuration MySQL sécurisée", () => {
     expect(options.ssl).toEqual(
       expect.objectContaining({ rejectUnauthorized: true }),
     );
+  });
+
+  it("charge une CA lisible depuis MYSQL_SSL_CA", () => {
+    const dossier = fs.mkdtempSync(path.join(os.tmpdir(), "ca-mysql-"));
+    const fichierCa = path.join(dossier, "ca.pem");
+    const contenu = "-----BEGIN CERTIFICATE-----\nCERTIFICAT-TEST\n-----END CERTIFICATE-----\n";
+    fs.writeFileSync(fichierCa, contenu, "utf8");
+    try {
+      const options = chargerDb({
+        ...envBase,
+        NODE_ENV: "production",
+        MYSQL_SSL_CA: fichierCa,
+      });
+      expect(options.ssl).toEqual(
+        expect.objectContaining({
+          rejectUnauthorized: true,
+          ca: contenu,
+        }),
+      );
+    } finally {
+      fs.rmSync(dossier, { recursive: true, force: true });
+    }
+  });
+
+  it("signale clairement un MYSQL_SSL_CA illisible", () => {
+    const fichierAbsent = path.join(
+      os.tmpdir(),
+      "ca-mysql-inexistante",
+      "absent.pem",
+    );
+    expect(() =>
+      chargerDb({
+        ...envBase,
+        NODE_ENV: "production",
+        MYSQL_SSL_CA: fichierAbsent,
+      }),
+    ).toThrow(/Impossible de lire MYSQL_SSL_CA/);
   });
 });

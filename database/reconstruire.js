@@ -16,6 +16,10 @@
  *   MYSQL_ROOT_PASSWORD  (ou MYSQL_PASSWORD)
  *   MYSQL_DATABASE       (défaut : apiassureappci)
  *   MYSQL_SSL            (true/false ; par défaut true sauf sur localhost)
+ *   MYSQL_SSL_CA         (chemin PEM d'une autorité privée, facultatif)
+ *
+ * TLS est vérifié (rejectUnauthorized: true, TLS >= 1.2) : un certificat
+ * auto-signé sans CA reconnue est refusé.
  *
  * ⚠️ Le schéma commence par DROP TABLE : toutes les données présentes dans
  *    les tables de cette base seront supprimées puis recréées.
@@ -43,7 +47,20 @@ if (!/^[A-Za-z0-9_]+$/.test(database)) {
   process.exit(1);
 }
 
-const sslConfig = useSsl ? { rejectUnauthorized: false } : undefined;
+let sslConfig;
+if (useSsl) {
+  sslConfig = { rejectUnauthorized: true, minVersion: "TLSv1.2" };
+  if (process.env.MYSQL_SSL_CA) {
+    try {
+      sslConfig.ca = fs.readFileSync(process.env.MYSQL_SSL_CA, "utf8");
+    } catch (error) {
+      console.error(
+        `❌ Impossible de lire MYSQL_SSL_CA (${process.env.MYSQL_SSL_CA}) : ${error.message}`,
+      );
+      process.exit(1);
+    }
+  }
+}
 
 async function main() {
   console.log(`🔌 Connexion à MySQL ${host}:${port} (utilisateur: ${user})...`);

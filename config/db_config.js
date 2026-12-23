@@ -4,7 +4,8 @@ const mysql = require("mysql2");
 // TLS MySQL :
 //  - en production, TLS est toujours actif avec vérification du certificat
 //    serveur (rejectUnauthorized: true). Un certificat d'autorité privée peut
-//    être fourni via MYSQL_SSL_CA (chemin d'un fichier PEM).
+//    être fourni via MYSQL_SSL_CA (chemin d'un fichier PEM). Un serveur muni
+//    d'un certificat auto-signé sans CA reconnue est refusé.
 //  - en développement, TLS n'est activé que si MYSQL_SSL=true (même vérification).
 const estProduction = process.env.NODE_ENV === "production";
 const sslDemande = estProduction || process.env.MYSQL_SSL === "true";
@@ -12,7 +13,13 @@ let sslConfig;
 if (sslDemande) {
   sslConfig = { rejectUnauthorized: true, minVersion: "TLSv1.2" };
   if (process.env.MYSQL_SSL_CA) {
-    sslConfig.ca = fs.readFileSync(process.env.MYSQL_SSL_CA, "utf8");
+    try {
+      sslConfig.ca = fs.readFileSync(process.env.MYSQL_SSL_CA, "utf8");
+    } catch (error) {
+      throw new Error(
+        `Impossible de lire MYSQL_SSL_CA (${process.env.MYSQL_SSL_CA}) : ${error.message}`,
+      );
+    }
   }
 }
 
