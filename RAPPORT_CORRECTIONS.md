@@ -109,9 +109,10 @@ Branche : `fix/prerequis-pwa`
 
 ## Durcissement sécurité API/PWA (branche `fix/prerequis-pwa`, 2026-12-22)
 
-Plan d'action issu du point sécurité API/PWA. Aucune modification de schéma ni
-aucune migration SQL : le format JSON des routes existantes est conservé, seuls
-les cas non sécurisés sont refusés.
+Plan d'action issu du point sécurité API/PWA. Le format JSON des routes
+existantes est conservé, seuls les cas non sécurisés sont refusés. La mention
+« aucune migration SQL » ci-dessous est complétée par la migration idempotente
+et la révocation persistante ajoutées le 2026-12-23 (voir section suivante).
 
 ### P0 — Contrôle d'accès et exposition
 
@@ -225,3 +226,142 @@ les cas non sécurisés sont refusés.
   `tests/refresh.test.js`, `tests/pharmacie.test.js`.
 - Aucune connexion réelle MySQL/Firebase/Cloudinary utilisée par les tests
   (mocks/variables factices).
+
+## Correctifs complémentaires (2026-12-23)
+
+Cette section complète le durcissement ci-dessus : la migration de schéma
+idempotente et la révocation persistante des refresh tokens remplacent les
+mentions précédentes « sans changement de schéma ».
+
+### Dépendances et shrinkwrap (`1ba07a2`)
+
+- `package.json` et `npm-shrinkwrap.json` régénérés avec `firebase-admin`
+  (`^13.7.0`, résolu en `13.10.0`) et `jsonwebtoken` (`^9.0.3`). Le
+  shrinkwrap contient bien `node_modules/firebase-admin`.
+- `package-lock.json` n'est pas créé et `node_modules/` n'est pas commité
+  (il reste suivi par Git mais sans modification).
+- Régénération : `npm.cmd install --package-lock-only --ignore-scripts`.
+
+### Migration BDD idempotente (`99977f4`)
+
+- **Nouveau** `database/migrer.js` + script `npm run db:migrer` : sans `DROP`,
+  relançable, il crée uniquement si nécessaire :
+  - la table `newsletter` (abonnements mobile → pharmacie) ;
+  - la colonne `utilisateurs.fcm_tokens` ;
+  - la table `jetons_revoques` (refresh tokens révoqués).
+- `database/schema.sql` passe à **14 tables** avec `jetons_revoques`
+  (`empreinte` SHA-256 hexadécimale en clé primaire, `jti`, `expiration` en
+  timestamp Unix, `date_revocation`).
+- `database/README.md` documente la migration d'une base existante et signale
+  que `npm run db:reconstruire` reste destructif.
+- **Déploiement** : exécuter `npm run db:migrer` **avant** de démarrer l'API sur
+  une base existante. Le script PWA `scripts/maj-base.php` (`a1c12e8`) signale
+  les éléments manquants et indique cette commande.
+- Tests : `tests/migration.test.js` (7 tests : création, idempotence, refus
+  d'une base sans table `utilisateurs`, TLS, CA illisible).
+
+### Révocation persistante des refresh tokens (`fe672a3`)
+
+- `config/jwt_manager.js` : la révocation reste mise en cache mémoire mais la
+  source de vérité devient la table `jetons_revoques`.
+  - `POST /api/utilisateur/deconnexion` persiste l'empreinte SHA-256 et le
+    `jti` (jamais le jeton en clair), puis purge les entrées expirées ;
+  - `verificateurRefreshTokenPersistant` vérifie signature/type/expiration puis
+    consulte la base ;
+  - `POST /api/utilisateur/refresh` (`models/utilisateur.js`) utilise cette
+    vérification : `401` si révoqué, `503` si la table/DB est indisponible ;
+  - la déconnexion répond toujours `200` même si l'écriture SQL échoue (la
+    révocation mémoire est conservée et l'échec est journalisé).
+- Tests : `tests/refresh.test.js`, `tests/refresh.model.test.js` (dont
+  persistance après vidage du cache mémoire et indisponibilité SQL).
+
+### Localisation utilisateur (`6d73b39`)
+
+- `envoyerLocalisation` lisait `req.path` (chaîne de chemin) au lieu du corps :
+  la position n'était jamais enregistrée et la requête SQL contenait la faute
+  `UPADTE`.
+- `controllers/controller.utilisateurs.js` : lecture de `req.body` JSON/form,
+  identité `req.user` prioritaire puis alias `code_utilisateur` /
+  `codeUtilisateur`, validation des coordonnées (numériques et bornes).
+- `models/utilisateur.js` : `UPDATE adresse_utilisateur`, `await commit()`,
+  `rollback` si utilisateur absent ou erreur, `release()` unique.
+- `routes/routes.utilisateur.js` : `verifierIdentite` sur
+  `PUT /api/utilisateur/envoyerLocalisation` et l'alias historique
+  `/enovyerLocalisation`, documentation Swagger alignée sur le corps JSON/form.
+- Tests : `tests/utilisateur.routes.test.js`, `tests/auth.securite.test.js`,
+  `tests/utilisateur.localisation.model.test.js`.
+
+### Rate-limit de connexion adapté aux IP partagées (`305f188`)
+
+- **Nouveau** `middleware/rateLimitConnexion.js` :
+  - plafond par identité (numéro normalisé en chiffres : `+225 07-01...` et
+    `002250701...` sont équivalents) : **10 tentatives / 15 min** ;
+  - plafond par IP volontairement large : **100 tentatives / 15 min**, pour ne
+    pas bloquer plusieurs utilisateurs légitimes derrière une IP mobile
+    partagée ;
+  - les requêtes sans numéro restent bornées par le plafond IP.
+- `index.js` remplace l'ancien limiteur 10/IP/15 min par ces deux limiteurs.
+  `skipSuccessfulRequests` reste inutilisable car un échec de connexion renvoie
+  HTTP `200` (`success: false`).
+- Réponse de blocage : `429 { success: false, message: "Trop de tentatives de
+  connexion. Veuillez réessayer dans quelques minutes." }`.
+- Tests : `tests/rate_limit_connexion.test.js`.
+
+### TLS MySQL / `MYSQL_SSL_CA` (`b590dc3`)
+
+- `config/db_config.js` : TLS toujours vérifié en production
+  (`rejectUnauthorized: true`, TLS ≥ 1.2) ; un `MYSQL_SSL_CA` illisible lève
+  désormais une erreur explicite `Impossible de lire MYSQL_SSL_CA (...)`. Un
+  serveur avec certificat auto-signé sans CA reconnue est refusé.
+- `database/reconstruire.js` est aligné : TLS vérifié et support de
+  `MYSQL_SSL_CA` (remplacement de `rejectUnauthorized: false`).
+- `.env.example` : commentaires précisés pour `MYSQL_SSL`, `MYSQL_SSL_CA`,
+  `TRUST_PROXY` et `FIREBASE_SERVICE_ACCOUNT` (placeholders sans secret).
+  `TRUST_PROXY` est désormais commenté : il ne doit **pas** être défini en local
+  (risque d'usurpation de `X-Forwarded-For`), uniquement derrière Railway/Nginx.
+- Tests : `tests/db_config.test.js` (CA lisible et CA illisible),
+  `tests/migration.test.js`.
+
+### Contrôle d'identité `/api/newsLetters/*` et contrat mobile (`f77f739`)
+
+- `tests/newsLetters.routes.test.js` : tests avec de vrais JWT signés —
+  `401` sans jeton, `403` identité étrangère (alias `codeUtilisateur` et
+  `code_utilisateur`), `400` identifiant absent avec utilisateur authentifié,
+  `200` identité correcte ; vérifie aussi que le contrôleur privilégie
+  `req.user` sur le corps.
+- **Nouveau** `tests/contrat.mobile.test.js` : simule le contrat attendu par
+  l'application mobile (JWT d'accès accepté, jeton de rafraîchissement refusé
+  sur route protégée, FCM, abonnements mobile → pharmacie, création de
+  pharmacie avec GPS valide en Côte d'Ivoire, refus GPS absent/hors zone, refus
+  d'usurpation de gérant, erreurs `500` génériques sans détail interne).
+- **Limite** : l'application mobile Flutter n'est pas présente sur la machine
+  (aucun `pubspec.yaml`, `.dart`, `.apk` ni SDK `flutter`). Le client réel n'a
+  donc pas pu être exécuté ; ces tests de contrat API sont la vérification
+  disponible.
+
+### PWA — script de bilan base (`a1c12e8`)
+
+- `D:\Projects\PWA_GoPharma\scripts\maj-base.php` vérifie la présence de
+  `newsletter`, `utilisateurs.fcm_tokens` et `jetons_revoques` et affiche
+  `npm run db:migrer` en cas d'absence, au lieu d'indiquer « aucune migration
+  requise ». `php -l` OK ; `npm.cmd test` PWA OK (contrôles existants).
+
+### Récapitulatif des changements cassants / déploiement
+
+| Élément | Changement / action |
+|---|---|
+| Base existante | **Migration obligatoire** : `npm run db:migrer` avant déploiement. Sans elle, renouvellement de session `503`, déconnexion non persistante, abonnements/FCM en erreur SQL. |
+| MySQL / TLS | Vérification stricte du certificat serveur ; fournir `MYSQL_SSL_CA` si l'autorité est privée (un CA illisible bloque le démarrage). |
+| `POST /api/utilisateur/connexion` | Limite par numéro 10 / 15 min ; limite IP 100 / 15 min (plus de blocage à 10 tentatives pour une IP partagée). |
+| `TRUST_PROXY` | Commenté par défaut ; à définir uniquement derrière un proxy de confiance. |
+| `PUT /api/utilisateur/envoyerLocalisation` | Corps JSON/form requis (`latitude`, `longitude`, alias `code_utilisateur`/`codeUtilisateur`), identité JWT vérifiée. |
+| `/api/newsLetters/*` | En mode strict, jeton JWT obligatoire ; l'identifiant du corps doit correspondre au porteur du jeton. |
+| `FIREBASE_SERVICE_ACCOUNT` | Placeholder documenté ; aucun secret local créé ni commité. |
+
+### Vérifications finales
+
+- Suite API : `npm.cmd test -- --runInBand` → **19 suites, 169 tests OK**.
+- PWA : `npm.cmd test` OK ; `php -l scripts/maj-base.php` OK.
+- `node --check` OK sur les fichiers modifiés.
+- Aucune connexion réelle MySQL/Firebase/Cloudinary ; tests avec mocks et
+  variables factices. Application Flutter réelle non testée (absente).
