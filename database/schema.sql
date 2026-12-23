@@ -16,6 +16,7 @@ SET FOREIGN_KEY_CHECKS = 0;
 
 DROP TABLE IF EXISTS utilisateur_gerant;
 DROP TABLE IF EXISTS newsletter;
+DROP TABLE IF EXISTS jetons_revoques;
 DROP TABLE IF EXISTS pharmacie_assurance;
 DROP TABLE IF EXISTS adresse_pharmacie;
 DROP TABLE IF EXISTS horaires_ouverture;
@@ -206,6 +207,18 @@ CREATE TABLE newsletter (
   CONSTRAINT fk_newsletter_user FOREIGN KEY (code_utilisateur) REFERENCES utilisateurs (code_utilisateur) ON DELETE CASCADE,
   CONSTRAINT fk_newsletter_pharmacie FOREIGN KEY (code_pharmacie) REFERENCES pharmacie (code_pharmacie) ON DELETE CASCADE,
   CONSTRAINT fk_newsletter_statut FOREIGN KEY (id_statut) REFERENCES statut (id_statut)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Refresh tokens révoqués (déconnexion), persistés pour survivre aux redémarrages.
+-- `empreinte` = SHA-256 hexadécimal du jeton, `expiration` = timestamp Unix (s).
+CREATE TABLE jetons_revoques (
+  empreinte       CHAR(64) NOT NULL,
+  jti             VARCHAR(64) NULL,
+  expiration      BIGINT UNSIGNED NOT NULL,
+  date_revocation DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (empreinte),
+  KEY idx_jetons_revoques_jti (jti),
+  KEY idx_jetons_revoques_expiration (expiration)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 

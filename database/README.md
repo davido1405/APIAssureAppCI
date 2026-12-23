@@ -14,9 +14,10 @@ notifications push FCM lors de la mise à jour du statut de garde sont conservé
 
 | Fichier | Rôle |
 |---|---|
-| `schema.sql` | Création des 13 tables, clés primaires, index et clés étrangères (DROP + CREATE). |
+| `schema.sql` | Création des 14 tables, clés primaires, index et clés étrangères (DROP + CREATE). |
 | `seed.sql` | Données de référence minimales (statuts, types d'utilisateurs). Idempotent. |
 | `reconstruire.js` | Script Node qui crée la base si besoin puis applique `schema.sql` et `seed.sql`. |
+| `migrer.js` | Migration idempotente d'une base existante (sans DROP) : `newsletter`, `utilisateurs.fcm_tokens`, `jetons_revoques`. |
 
 ## Utilisation
 
@@ -51,7 +52,35 @@ mysql -h HOST -P PORT -u USER -p apiassureappci < database/seed.sql
 > ⚠️ `schema.sql` supprime puis recrée les tables : ne l'exécutez pas sur une
 > base contenant des données à conserver.
 
-## Contenu du schéma (13 tables)
+### Migrer une base existante (sans perte de données)
+
+Pour une base déjà en production (contenant des comptes et des pharmacies),
+n'utilisez **pas** `db:reconstruire` mais la migration idempotente :
+
+```bash
+npm run db:migrer
+# ou
+node database/migrer.js
+```
+
+Le script vérifie chaque élément avant de l'ajouter :
+
+- création de la table `newsletter` si absente ;
+- ajout de la colonne `utilisateurs.fcm_tokens` si absente ;
+- création de la table `jetons_revoques` si absente (persistance des refresh
+  tokens révoqués après redémarrage).
+
+Il peut être relancé sans risque : les éléments déjà présents sont ignorés.
+Exécutez-le **avant** de déployer l'API qui utilisera `jetons_revoques`, sinon
+la déconnexion et le renouvellement de session échoueront sur une base non
+migrée.
+
+TLS : comme pour l'API, TLS est activé si `NODE_ENV=production` ou
+`MYSQL_SSL=true`, avec vérification du certificat serveur. Un certificat
+d'autorité privée (ou MySQL managé avec CA dédiée) se fournit via
+`MYSQL_SSL_CA=/chemin/vers/ca.pem`.
+
+## Contenu du schéma (14 tables)
 
 **Référentiel**
 - `statut` — statuts génériques partagés (1 = Actif, 2 = Inactif).
@@ -74,6 +103,12 @@ mysql -h HOST -P PORT -u USER -p apiassureappci < database/seed.sql
   utilisateur mobile à une pharmacie pour recevoir les notifications push.
   La pharmacie ne gère pas ces abonnés ; seules les routes utilisateur
   permettent de s'abonner, lister ses abonnements ou se désabonner.
+
+**Sessions**
+- `jetons_revoques` (`empreinte` SHA-256 hexadécimale du refresh token clé
+  primaire, `jti`, `expiration` en timestamp Unix, `date_revocation`) :
+  refresh tokens révoqués à la déconnexion, persistés en base pour survivre
+  aux redémarrages de l'API. Les jetons expirés sont purgés.
 
 ### Tables retirées
 
@@ -117,7 +152,7 @@ Les tables suivantes ont été supprimées avec les fonctionnalités corresponda
 - **Aucune gestion des abonnés côté pharmacie** : il n'existe pas de route permettant à la pharmacie de lister, ajouter ou supprimer ses abonnés ; elle met simplement à jour ses informations et son statut de garde.
 - **Configuration Firebase** : `FIREBASE_SERVICE_ACCOUNT` (JSON) ou `serviceAccountKey.json` local ; initialisation paresseuse pour que l'API démarre sans Firebase. Dépendance `firebase-admin`.
 - **Fichiers ajoutés/restaurés** : `config/firebase.config.js`, `services/NotificationService.js`, `models/newsLetters.js`, `controllers/controller.newsLetters.js`, `routes/routes.newsLetters.js`, route `envoyerFCMT` dans `routes/routes.utilisateur.js`, méthode `envoyerFCMToken` dans `models/utilisateur.js` et `controllers/controller.utilisateurs.js`, appel push dans `models/pharmacie.js`, montage dans `routes/api.js`.
-- **Schéma** : ajout de la table `newsletter` et de la colonne `utilisateurs.fcm_tokens` (13 tables).
+- **Schéma** : ajout de la table `newsletter`, de la colonne `utilisateurs.fcm_tokens` et de la table `jetons_revoques` (14 tables).
 - **Non restaurés** : `/api/abonnements/*` (forfaits/paiements), `/api/notifications/*` (notifications d'annonces), `/api/newsLetters` côté pharmacie, annonces et statistiques.
 
 ## Changements cassants (retrait Abonnement / notifications / newsletters)
@@ -237,9 +272,11 @@ correcte :
 - `models/utilisateur.js` — `ajouterAssurance()` : requête sur la table
   `assurance` (singulier) au lieu de `assurances`, et `requete2.insertId` au
   lieu de `requete2[0].insertId`.
-- `models/utilisateur.js` — `envoyerLocalisation()` : faute de frappe `UPADTE`
-  au lieu de `UPDATE` ; la méthode échoue donc systématiquement.
-- Double `release()` de connexion signalée dans certains blocs `finally`.
+- Double `release()` de connexion signalée dans certains blocs `finally`
+  (`connexion` notamment).
+- `models/utilisateur.js` — `envoyerLocalisation()` : la faute `UPADTE` est
+  corrigée en `UPDATE`, avec transaction fiabilisée (`await commit()`,
+  rollback si l'utilisateur est absent).
 
 ## Non vérifié
 

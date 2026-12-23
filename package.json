@@ -21,6 +21,7 @@
     "test": "jest",
     "start": "node index.js",
     "db:reconstruire": "node database/reconstruire.js",
+    "db:migrer": "node database/migrer.js",
     "build": "npm install",
     "postinstall": "npm shrinkwrap"
   },
