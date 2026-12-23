@@ -84,3 +84,103 @@ describe("Utilisateur routes", () => {
     expect(res.body).toEqual({ success: false, message: "Erreur serveur" });
   });
 });
+
+describe("Utilisateur routes - localisation", () => {
+  const app = express();
+  app.use(express.json());
+  app.use(express.urlencoded({ extended: true }));
+  app.use("/api/utilisateur", routesUtilisateur);
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it.each(["/envoyerLocalisation", "/enovyerLocalisation"])(
+    "PUT %s lit latitude/longitude dans le corps et non dans req.path",
+    async (chemin) => {
+      modelUtilisateur.envoyerLocalisation.mockResolvedValue({
+        success: true,
+        message: "Position envoyé",
+      });
+
+      const res = await request(app)
+        .put(`/api/utilisateur${chemin}`)
+        .send({
+          code_utilisateur: "USER-1",
+          latitude: "5.359951",
+          longitude: "-4.008256",
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(modelUtilisateur.envoyerLocalisation).toHaveBeenCalledWith(
+        "USER-1",
+        5.359951,
+        -4.008256,
+      );
+    },
+  );
+
+  it("PUT /envoyerLocalisation accepte l'alias codeUtilisateur", async () => {
+    modelUtilisateur.envoyerLocalisation.mockResolvedValue({
+      success: true,
+      message: "Position envoyé",
+    });
+
+    const res = await request(app)
+      .put("/api/utilisateur/envoyerLocalisation")
+      .send({
+        codeUtilisateur: "USER-2",
+        latitude: 5.4,
+        longitude: -4.0,
+      });
+
+    expect(res.status).toBe(200);
+    expect(modelUtilisateur.envoyerLocalisation).toHaveBeenCalledWith(
+      "USER-2",
+      5.4,
+      -4.0,
+    );
+  });
+
+  it("PUT /envoyerLocalisation sans coordonnées -> 400 sans appeler le modèle", async () => {
+    const res = await request(app)
+      .put("/api/utilisateur/envoyerLocalisation")
+      .send({ code_utilisateur: "USER-1" });
+
+    expect(res.status).toBe(400);
+    expect(res.body.success).toBe(false);
+    expect(modelUtilisateur.envoyerLocalisation).not.toHaveBeenCalled();
+  });
+
+  it("PUT /envoyerLocalisation coordonnées non numériques -> 400", async () => {
+    const res = await request(app)
+      .put("/api/utilisateur/envoyerLocalisation")
+      .send({ code_utilisateur: "USER-1", latitude: "abc", longitude: "-4" });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({
+      success: false,
+      message: "Coordonnées invalides",
+    });
+    expect(modelUtilisateur.envoyerLocalisation).not.toHaveBeenCalled();
+  });
+
+  it("PUT /envoyerLocalisation coordonnées hors bornes -> 400", async () => {
+    const res = await request(app)
+      .put("/api/utilisateur/envoyerLocalisation")
+      .send({ code_utilisateur: "USER-1", latitude: "95", longitude: "-4" });
+
+    expect(res.status).toBe(400);
+    expect(modelUtilisateur.envoyerLocalisation).not.toHaveBeenCalled();
+  });
+
+  it("PUT /envoyerLocalisation erreur modèle -> 500 JSON", async () => {
+    modelUtilisateur.envoyerLocalisation.mockRejectedValue(new Error("boom"));
+
+    const res = await request(app)
+      .put("/api/utilisateur/envoyerLocalisation")
+      .send({ code_utilisateur: "USER-1", latitude: "5.3", longitude: "-4" });
+
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ success: false, message: "Erreur serveur" });
+  });
+});

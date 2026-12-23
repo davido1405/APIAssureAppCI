@@ -630,6 +630,7 @@ class utilisateur {
         logger.info(
           `Aucun utilisateur trouvé => utilisateur: ${code_utilisateur}`,
         );
+        await connexion.rollback();
         return {
           success: false,
           message: "Aucun utilisateur trouvé. Veuillez vous inscrire",
@@ -639,12 +640,12 @@ class utilisateur {
         `Mise à jour de l'adresse utilisateur avec les nouvelles coordonnées...`,
       );
       //Mise à jour de la table adresseUtilisateur
-      const requete3 = await connexion.query(
-        "UPADTE adresse_utilisateur SET latitude=?,longitude=? WHERE code_utilisateur=?",
+      await connexion.query(
+        "UPDATE adresse_utilisateur SET latitude=?,longitude=? WHERE code_utilisateur=?",
         [latitude, longitude, utilisateur],
       );
 
-      connexion.commit();
+      await connexion.commit();
       logger.info(`Adresse utilisateur mise à jour avec succès!`);
       return {
         success: true,

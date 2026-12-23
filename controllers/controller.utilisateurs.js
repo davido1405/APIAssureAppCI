@@ -172,16 +172,48 @@ class controllerUtilisateur {
     }
   }
 
-  //Envoyer localisation
+  //Envoyer localisation (coordonnées envoyées dans le corps de la requête)
   static async envoyerLocalisation(req, res) {
     try {
-      const [code_utilisateur, latitude, longitude] = req.path;
-      if (!(code_utilisateur || latitude || longitude)) {
+      const corps = req.body || {};
+      const code_utilisateur =
+        (req.user && req.user.code_utilisateur) ||
+        corps.code_utilisateur ||
+        corps.codeUtilisateur;
+      const latitudeBrute = corps.latitude;
+      const longitudeBrute = corps.longitude;
+      const latitudeFournie =
+        latitudeBrute !== undefined &&
+        latitudeBrute !== null &&
+        String(latitudeBrute).trim() !== "";
+      const longitudeFournie =
+        longitudeBrute !== undefined &&
+        longitudeBrute !== null &&
+        String(longitudeBrute).trim() !== "";
+
+      if (!code_utilisateur || !latitudeFournie || !longitudeFournie) {
         return res.status(400).json({
           success: false,
           message: "Veuillez vérifier tous les champs",
         });
       }
+
+      const latitude = Number(latitudeBrute);
+      const longitude = Number(longitudeBrute);
+      if (
+        !Number.isFinite(latitude) ||
+        !Number.isFinite(longitude) ||
+        latitude < -90 ||
+        latitude > 90 ||
+        longitude < -180 ||
+        longitude > 180
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Coordonnées invalides",
+        });
+      }
+
       const reponse = await modelUtilisateur.envoyerLocalisation(
         code_utilisateur,
         latitude,
@@ -193,13 +225,17 @@ class controllerUtilisateur {
       } else {
         return res.status(500).json({
           success: false,
-          message: "Erreur server",
+          message: "Erreur serveur",
         });
       }
     } catch (error) {
       logger.error(
         `Erreur controller.utilisateurs => envoyerLocalisation erreur: ${error.message}`,
       );
+      return res.status(500).json({
+        success: false,
+        message: "Erreur serveur",
+      });
     }
   }
 

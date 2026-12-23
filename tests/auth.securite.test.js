@@ -139,6 +139,34 @@ describe("Sécurité des contrôles d'identité", () => {
     expect(modelNewsLetters.sabonner).toHaveBeenCalledWith("PHARM-1", "USER-1");
   });
 
+  it("refuse une localisation envoyée pour un autre utilisateur", async () => {
+    const app = appAvecUtilisateur("USER-1");
+    const res = await request(app)
+      .put("/api/utilisateur/envoyerLocalisation")
+      .send({ code_utilisateur: "VICTIME", latitude: 5.3, longitude: -4 });
+
+    expect(res.status).toBe(403);
+    expect(modelUtilisateur.envoyerLocalisation).not.toHaveBeenCalled();
+  });
+
+  it("accepte la localisation de l'utilisateur authentifié", async () => {
+    modelUtilisateur.envoyerLocalisation.mockResolvedValue({
+      success: true,
+      message: "Position envoyé",
+    });
+    const app = appAvecUtilisateur("USER-1");
+    const res = await request(app)
+      .put("/api/utilisateur/envoyerLocalisation")
+      .send({ codeUtilisateur: "USER-1", latitude: 5.3, longitude: -4 });
+
+    expect(res.status).toBe(200);
+    expect(modelUtilisateur.envoyerLocalisation).toHaveBeenCalledWith(
+      "USER-1",
+      5.3,
+      -4,
+    );
+  });
+
   it("refuse des alias contradictoires", async () => {
     const app = appAvecUtilisateur("USER-1");
     const res = await request(app)
