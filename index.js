@@ -17,6 +17,7 @@ const bodyParser = require("body-parser");
 const logger = require("./logger");
 const { verifierJWT } = require("./middleware/auth");
 const { gestionnaireErreurs } = require("./middleware/erreurs");
+const { creerLimiteursConnexion } = require("./middleware/rateLimitConnexion");
 
 const app = express();
 
@@ -128,26 +129,22 @@ app.use("/api", (req, res, next) => {
 });
 
 // --- Rate-limit DÉDIÉ à l'authentification (anti brute-force) ---
-// Limiteur spécifique monté uniquement sur POST /api/utilisateur/connexion.
-// Il est distinct du limiteur global (100 req / 15 min / IP) qui, lui, est
+// Limiteurs spécifiques montés uniquement sur POST /api/utilisateur/connexion.
+// Ils sont distincts du limiteur global (100 req / 15 min / IP) qui, lui, est
 // exempté pour les IP locales dans le cadre des tests de sécurité.
-// Ici AUCUNE exemption : une IP qui enchaîne les échecs est bloquée.
-const limiteurConnexion = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 10, // 10 tentatives par IP et par fenêtre (échecs compris)
-  standardHeaders: true,
-  legacyHeaders: false,
-  // ATTENTION : on ne peut PAS utiliser skipSuccessfulRequests, car l'API de
-  // connexion répond HTTP 200 même lorsque les identifiants sont invalides
-  // (l'échec est signalé dans le corps JSON, pas par le code HTTP). Compter
-  // toutes les requêtes est donc nécessaire pour freiner la force brute.
-  message: {
-    success: false,
-    message:
-      "Trop de tentatives de connexion. Veuillez réessayer dans quelques minutes.",
-  },
-});
-app.post("/api/utilisateur/connexion", limiteurConnexion);
+// Le suivi se fait par identité (numéro normalisé, 10 tentatives / 15 min) et
+// par IP avec un plafond large (100 / 15 min) pour ne pas bloquer plusieurs
+// utilisateurs derrière une même IP mobile partagée.
+// ATTENTION : on ne peut PAS utiliser skipSuccessfulRequests, car l'API de
+// connexion répond HTTP 200 même lorsque les identifiants sont invalides
+// (l'échec est signalé dans le corps JSON, pas par le code HTTP).
+const { limiteurConnexionIP, limiteurConnexionIdentite } =
+  creerLimiteursConnexion();
+app.post(
+  "/api/utilisateur/connexion",
+  limiteurConnexionIP,
+  limiteurConnexionIdentite,
+);
 
 // Limiteur dédié au renouvellement de session. Le refresh token n'est pas
 // devinable (JWT signé) : ce plafond protège surtout la base de données d'un
