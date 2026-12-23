@@ -1,9 +1,11 @@
 const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 
-// Liste en mémoire des refresh tokens révoqués (déconnexion), indexée par
-// empreinte SHA-256 du jeton et expirant à sa date `exp`. Une révocation
-// explicite est ainsi possible sans modifier le schéma de base de données.
+// Cache mémoire des refresh tokens révoqués (déconnexion), indexé par
+// empreinte SHA-256 du jeton et expirant à sa date `exp`. La source de vérité
+// est la table `jetons_revoques` (voir `revoquerRefreshToken` et
+// `verificateurRefreshTokenPersistant`) pour survivre aux redémarrages ; ce
+// cache évite une requête SQL à chaque vérification dans le même processus.
 const refreshTokensRevoques = new Map();
 
 function empreinteToken(token) {
@@ -16,6 +18,18 @@ function purgerRevoques(maintenantSecondes) {
       refreshTokensRevoques.delete(cle);
     }
   }
+}
+
+function baseDonnees() {
+  // Import paresseux : évite d'ouvrir le pool MySQL à la simple importation
+  // de jwt_manager (utile pour les tests et le démarrage).
+  return require("./db_config.js");
+}
+
+function erreurRefreshRevoque() {
+  const erreur = new Error("Jeton de rafraîchissement révoqué");
+  erreur.code = "REFRESH_REVOQUE";
+  return erreur;
 }
 
 /**
@@ -85,14 +99,7 @@ class JwtManager {
     });
   }
 
-  /**
-   * Vérifie un jeton de rafraîchissement.
-   * Lève une erreur si le jeton est invalide, expiré, ou s'il s'agit d'un
-   * jeton d'accès (claim `type` différent de "refresh").
-   *
-   * @returns {object} le contenu décodé du jeton
-   */
-  static verificateurRefreshToken(token) {
+  static _decoderRefreshToken(token) {
     const decoded = jwt.verify(token, JwtManager._cleRefresh(), {
       algorithms: ["HS256"],
     });
@@ -103,17 +110,71 @@ class JwtManager {
       throw erreur;
     }
 
+    return decoded;
+  }
+
+  /**
+   * Vérifie un jeton de rafraîchissement (signature, expiration, type) et
+   * consulte le cache mémoire des révocations. Ne consulte pas la base :
+   * préférez `verificateurRefreshTokenPersistant` dans les flux applicatifs.
+   *
+   * @returns {object} le contenu décodé du jeton
+   */
+  static verificateurRefreshToken(token) {
+    const decoded = JwtManager._decoderRefreshToken(token);
+
     if (JwtManager.estRefreshTokenRevoque(token, decoded)) {
-      const erreur = new Error("Jeton de rafraîchissement révoqué");
-      erreur.code = "REFRESH_REVOQUE";
-      throw erreur;
+      throw erreurRefreshRevoque();
     }
 
     return decoded;
   }
 
   /**
-   * Indique si un refresh token a été révoqué (déconnexion).
+   * Vérifie un jeton de rafraîchissement en incluant les révocations
+   * persistées en base (table `jetons_revoques`). Utilisé par le
+   * renouvellement de session pour qu'une déconnexion reste effective après un
+   * redémarrage de l'API.
+   *
+   * @returns {Promise<object>} le contenu décodé du jeton
+   */
+  static async verificateurRefreshTokenPersistant(token) {
+    const decoded = JwtManager._decoderRefreshToken(token);
+
+    if (JwtManager.estRefreshTokenRevoque(token, decoded)) {
+      throw erreurRefreshRevoque();
+    }
+
+    const maintenant = Math.floor(Date.now() / 1000);
+    let lignes;
+    try {
+      [lignes] = await baseDonnees().query(
+        "SELECT 1 FROM jetons_revoques WHERE (empreinte = ? OR jti = ?) AND expiration > ? LIMIT 1",
+        [empreinteToken(token), decoded.jti || null, maintenant],
+      );
+    } catch (error) {
+      const erreur = new Error(
+        "Vérification des jetons révoqués impossible pour le moment",
+      );
+      erreur.code = "REVOQUES_INDISPONIBLE";
+      erreur.cause = error;
+      throw erreur;
+    }
+
+    if (Array.isArray(lignes) && lignes.length > 0) {
+      const expiration = decoded.exp || maintenant + 60;
+      refreshTokensRevoques.set(empreinteToken(token), expiration);
+      if (decoded.jti) {
+        refreshTokensRevoques.set(decoded.jti, expiration);
+      }
+      throw erreurRefreshRevoque();
+    }
+
+    return decoded;
+  }
+
+  /**
+   * Indique si un refresh token a été révoqué dans le cache mémoire.
    */
   static estRefreshTokenRevoque(token, decoded = null) {
     purgerRevoques(Math.floor(Date.now() / 1000));
@@ -124,30 +185,47 @@ class JwtManager {
   }
 
   /**
-   * Révoque un refresh token valide (déconnexion). Retourne true si le jeton
-   * a bien été reconnu et révoqué, false sinon.
+   * Révoque un refresh token valide (déconnexion) en mémoire et en base.
+   * Retourne true si le jeton a bien été reconnu et révoqué, false sinon.
+   * En cas d'échec SQL, la révocation mémoire est conservée et l'erreur est
+   * propagée à l'appelant (le contrôleur journalise sans échouer la réponse).
    */
-  static revoquerRefreshToken(token) {
+  static async revoquerRefreshToken(token) {
     if (!token) return false;
+    let decoded;
     try {
-      const decoded = jwt.verify(token, JwtManager._cleRefresh(), {
+      decoded = jwt.verify(token, JwtManager._cleRefresh(), {
         algorithms: ["HS256"],
       });
-      if (!decoded || decoded.type !== "refresh") return false;
-      const maintenant = Math.floor(Date.now() / 1000);
-      purgerRevoques(maintenant);
-      refreshTokensRevoques.set(empreinteToken(token), decoded.exp || maintenant + 60);
-      if (decoded.jti) {
-        refreshTokensRevoques.set(decoded.jti, decoded.exp || maintenant + 60);
-      }
-      return true;
     } catch (error) {
       return false;
     }
+    if (!decoded || decoded.type !== "refresh") return false;
+
+    const maintenant = Math.floor(Date.now() / 1000);
+    const expiration = decoded.exp || maintenant + 60;
+    const empreinte = empreinteToken(token);
+    purgerRevoques(maintenant);
+    refreshTokensRevoques.set(empreinte, expiration);
+    if (decoded.jti) {
+      refreshTokensRevoques.set(decoded.jti, expiration);
+    }
+
+    const base = baseDonnees();
+    await base.query(
+      "INSERT INTO jetons_revoques (empreinte, jti, expiration) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE expiration = VALUES(expiration), date_revocation = CURRENT_TIMESTAMP",
+      [empreinte, decoded.jti || null, expiration],
+    );
+    // Purge opportuniste des jetons expirés pour borner la taille de la table.
+    await base.query("DELETE FROM jetons_revoques WHERE expiration <= ?", [
+      maintenant,
+    ]);
+    return true;
   }
 
   /**
-   * Vide la liste des jetons révoqués (utilisé par les tests).
+   * Vide le cache mémoire des jetons révoqués (tests). La table
+   * `jetons_revoques` n'est pas modifiée.
    */
   static reinitialiserRevoques() {
     refreshTokensRevoques.clear();

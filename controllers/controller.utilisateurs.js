@@ -60,7 +60,15 @@ class controllerUtilisateur {
       }
 
       if (refreshToken) {
-        modelJwt.revoquerRefreshToken(refreshToken);
+        try {
+          await modelJwt.revoquerRefreshToken(refreshToken);
+        } catch (error) {
+          // La révocation mémoire a déjà été appliquée ; on journalise
+          // l'échec de persistance sans faire échouer la déconnexion.
+          logger.error(
+            `Erreur controller.utilisateurs => deconnexion persistance erreur: ${error.message}`,
+          );
+        }
       }
       return res.status(200).json({
         success: true,

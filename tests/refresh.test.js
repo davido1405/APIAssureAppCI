@@ -20,9 +20,11 @@ jest.mock("../logger", () => ({
   warn: jest.fn(),
 }));
 
+const crypto = require("crypto");
 const controllerUtilisateur = require("../controllers/controller.utilisateurs");
 const modelUtilisateur = require("../models/utilisateur");
 const jwtManager = require("../config/jwt_manager");
+const dataBase = require("../config/db_config.js");
 const { verifierJWT } = require("../middleware/auth");
 
 function makeApp() {
@@ -166,6 +168,8 @@ describe("POST /api/utilisateur/deconnexion", () => {
 
   beforeEach(() => {
     modelUtilisateur.rafraichirSession.mockReset();
+    dataBase.query.mockReset();
+    dataBase.query.mockResolvedValue([[]]);
     jwtManager.reinitialiserRevoques();
   });
 
@@ -188,6 +192,95 @@ describe("POST /api/utilisateur/deconnexion", () => {
     } catch (error) {
       expect(error.code).toBe("REFRESH_REVOQUE");
     }
+  });
+
+  it("persiste l'empreinte du jeton révoqué en base sans stocker le jeton en clair", async () => {
+    const token = jwtManager.generateurRefreshToken(
+      "GERANT001",
+      "Gestionnaire de pharmacie",
+      "+2250701010101",
+    );
+    const decoded = require("jsonwebtoken").decode(token);
+    const empreinte = crypto.createHash("sha256").update(token).digest("hex");
+
+    const res = await request(app)
+      .post("/api/utilisateur/deconnexion")
+      .send({ refresh_token: token });
+
+    expect(res.status).toBe(200);
+    const insertion = dataBase.query.mock.calls.find(([sql]) =>
+      /^INSERT INTO jetons_revoques/i.test(sql),
+    );
+    expect(insertion).toBeDefined();
+    expect(insertion[1]).toEqual([empreinte, decoded.jti, decoded.exp]);
+    expect(insertion[1]).not.toContain(token);
+    expect(
+      dataBase.query.mock.calls.some(([sql]) =>
+        /^DELETE FROM jetons_revoques WHERE expiration <= \?/i.test(sql),
+      ),
+    ).toBe(true);
+  });
+
+  it("reste révoqué après redémarrage (cache mémoire vidé, ligne en base)", async () => {
+    const token = jwtManager.generateurRefreshToken(
+      "GERANT001",
+      "Gestionnaire de pharmacie",
+      "+2250701010101",
+    );
+    const autreToken = jwtManager.generateurRefreshToken(
+      "GERANT001",
+      "Gestionnaire de pharmacie",
+      "+2250701010101",
+    );
+    const empreinte = crypto.createHash("sha256").update(token).digest("hex");
+
+    await request(app)
+      .post("/api/utilisateur/deconnexion")
+      .send({ refresh_token: token });
+    jwtManager.reinitialiserRevoques();
+
+    dataBase.query.mockImplementation(async (sql, params) => {
+      if (/^SELECT 1 FROM jetons_revoques/i.test(sql)) {
+        return [params[0] === empreinte ? [{ 1: 1 }] : []];
+      }
+      return [[]];
+    });
+
+    await expect(
+      jwtManager.verificateurRefreshTokenPersistant(token),
+    ).rejects.toMatchObject({ code: "REFRESH_REVOQUE" });
+    await expect(
+      jwtManager.verificateurRefreshTokenPersistant(autreToken),
+    ).resolves.toMatchObject({ code_utilisateur: "GERANT001" });
+  });
+
+  it("refuse le renouvellement en 503 si la vérification en base est indisponible", async () => {
+    dataBase.query.mockRejectedValue(new Error("base indisponible"));
+    const token = jwtManager.generateurRefreshToken(
+      "GERANT001",
+      "Gestionnaire de pharmacie",
+      "+2250701010101",
+    );
+
+    await expect(
+      jwtManager.verificateurRefreshTokenPersistant(token),
+    ).rejects.toMatchObject({ code: "REVOQUES_INDISPONIBLE" });
+  });
+
+  it("répond 200 même si la persistance de la révocation échoue", async () => {
+    dataBase.query.mockRejectedValue(new Error("base indisponible"));
+    const token = jwtManager.generateurRefreshToken(
+      "GERANT001",
+      "Gestionnaire de pharmacie",
+      "+2250701010101",
+    );
+
+    const res = await request(app)
+      .post("/api/utilisateur/deconnexion")
+      .send({ refresh_token: token });
+
+    expect(res.status).toBe(200);
+    expect(jwtManager.estRefreshTokenRevoque(token)).toBe(true);
   });
 
   it("accepte le refresh token dans l'en-tête Authorization", async () => {

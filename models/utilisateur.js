@@ -482,8 +482,18 @@ class utilisateur {
 
     let decoded;
     try {
-      decoded = jwt.verificateurRefreshToken(refreshToken);
+      decoded = await jwt.verificateurRefreshTokenPersistant(refreshToken);
     } catch (error) {
+      if (error && error.code === "REVOQUES_INDISPONIBLE") {
+        logger.error(
+          `Vérification des jetons révoqués impossible : ${error.message}`,
+        );
+        return {
+          success: false,
+          http_status: 503,
+          message: "Renouvellement impossible pour le moment. Veuillez réessayer.",
+        };
+      }
       logger.info(`Renouvellement refusé : ${error.message}`);
       return {
         success: false,
