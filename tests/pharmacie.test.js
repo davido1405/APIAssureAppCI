@@ -28,18 +28,37 @@ const controllerPharmacie = require("../controllers/controller.pharmacie");
 const ModelPharmacie = require("../models/pharmacie");
 const ImageManagement = require("../services/UploadImages");
 const upload = require("../middleware/upload");
+const { gestErrUpload, gestionnaireErreurs } = require("../middleware/erreurs");
+
+/* Image PNG 1x1 valide (signature binaire reconnue par verifierContenuImage). */
+const PNG_VALIDE = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+);
 
 function makeApp() {
   const app = express();
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
-  app.post("/api/pharmacie/ajouterPharmacie", upload.single("photo"), controllerPharmacie.ajouterPharmacie);
-  app.put("/api/pharmacie/modifierpharmacie", upload.single("photo"), controllerPharmacie.modifierPharmacie);
+  app.post(
+    "/api/pharmacie/ajouterPharmacie",
+    upload.single("photo"),
+    upload.verifierContenuImage,
+    controllerPharmacie.ajouterPharmacie,
+  );
+  app.put(
+    "/api/pharmacie/modifierpharmacie",
+    upload.single("photo"),
+    upload.verifierContenuImage,
+    controllerPharmacie.modifierPharmacie,
+  );
   app.put("/api/pharmacie/modifierstatutgarde", controllerPharmacie.mettreAJourStatutGarde);
   app.post("/api/pharmacie/profilpharmacie", controllerPharmacie.profilPharmacie);
   app.post("/api/pharmacie/ajouterassurance", controllerPharmacie.ajouterAssurance);
   app.get("/api/pharmacie/rechercher", controllerPharmacie.rechercherPharmacie);
   app.get("/api/pharmacie", controllerPharmacie.toutePharmacies);
+  app.use(gestErrUpload);
+  app.use(gestionnaireErreurs);
   return app;
 }
 
@@ -72,7 +91,7 @@ describe("Pharmacie controller", () => {
     const res = await request(app)
       .post("/api/pharmacie/ajouterPharmacie")
       .field(validBody)
-      .attach("photo", Buffer.from("fakeimage"), { filename: "photo.png", contentType: "image/png" });
+      .attach("photo", PNG_VALIDE, { filename: "photo.png", contentType: "image/png" });
 
     expect(res.status).toBe(201);
     expect(ModelPharmacie.ajouterPharmacie).toHaveBeenCalled();
@@ -84,7 +103,7 @@ describe("Pharmacie controller", () => {
     const res = await request(app)
       .post("/api/pharmacie/ajouterPharmacie")
       .field(body)
-      .attach("photo", Buffer.from("fakeimage"), { filename: "photo.png", contentType: "image/png" });
+      .attach("photo", PNG_VALIDE, { filename: "photo.png", contentType: "image/png" });
     expect(res.status).toBe(400);
   });
 
@@ -93,7 +112,7 @@ describe("Pharmacie controller", () => {
     const res = await request(app)
       .post("/api/pharmacie/ajouterPharmacie")
       .field(body)
-      .attach("photo", Buffer.from("fakeimage"), { filename: "photo.png", contentType: "image/png" });
+      .attach("photo", PNG_VALIDE, { filename: "photo.png", contentType: "image/png" });
     expect(res.status).toBe(400);
   });
 
@@ -183,7 +202,7 @@ describe("Pharmacie controller", () => {
     const res = await request(app)
       .post("/api/pharmacie/ajouterPharmacie")
       .field(body)
-      .attach("photo", Buffer.from("fakeimage"), { filename: "photo.png", contentType: "image/png" });
+      .attach("photo", PNG_VALIDE, { filename: "photo.png", contentType: "image/png" });
     expect(res.status).toBe(400);
   });
 
@@ -192,11 +211,60 @@ describe("Pharmacie controller", () => {
     ModelPharmacie.ajouterPharmacie.mockResolvedValue({ success: true });
     let thrown = null;
     try {
-      await request(app).post("/api/pharmacie/ajouterPharmacie").field(validBody).attach("photo", Buffer.from("fakeimage"), { filename: "photo.png", contentType: "image/png" });
+      await request(app).post("/api/pharmacie/ajouterPharmacie").field(validBody).attach("photo", PNG_VALIDE, { filename: "photo.png", contentType: "image/png" });
     } catch (e) {
       thrown = e;
     }
     expect(thrown).toBeNull();
+  });
+
+  it("ajouterPharmacie: photo valide -> upload Cloudinary et URL stockée", async () => {
+    ImageManagement.uploadFromBuffer.mockResolvedValue({ secure_url: "http://photo.url" });
+    ModelPharmacie.ajouterPharmacie.mockResolvedValue({ success: true, message: "ok" });
+
+    const res = await request(app)
+      .post("/api/pharmacie/ajouterPharmacie")
+      .field(validBody)
+      .attach("photo", PNG_VALIDE, { filename: "photo.png", contentType: "image/png" });
+
+    expect(res.status).toBe(201);
+    expect(ImageManagement.uploadFromBuffer).toHaveBeenCalledTimes(1);
+    expect(ImageManagement.uploadFromBuffer.mock.calls[0][0]).toEqual(PNG_VALIDE);
+    expect(ImageManagement.uploadFromBuffer.mock.calls[0][1]).toMatch(/^PHARM-\d+-GER001$/);
+    expect(ModelPharmacie.ajouterPharmacie.mock.calls[0][2]).toBe("http://photo.url");
+  });
+
+  it("ajouterPharmacie: faux contenu image -> 400 sans upload", async () => {
+    ModelPharmacie.ajouterPharmacie.mockResolvedValue({ success: true });
+    const res = await request(app)
+      .post("/api/pharmacie/ajouterPharmacie")
+      .field(validBody)
+      .attach("photo", Buffer.from("Ceci est du texte, pas une image"), {
+        filename: "faux.jpg",
+        contentType: "image/jpeg",
+      });
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/image valide|contenu non reconnu/i);
+    expect(ImageManagement.uploadFromBuffer).not.toHaveBeenCalled();
+    expect(ModelPharmacie.ajouterPharmacie).not.toHaveBeenCalled();
+  });
+
+  it("ajouterPharmacie: fichier non image (txt) -> 400 JSON sans upload", async () => {
+    const res = await request(app)
+      .post("/api/pharmacie/ajouterPharmacie")
+      .field(validBody)
+      .attach("photo", Buffer.from("du texte"), {
+        filename: "script.txt",
+        contentType: "text/plain",
+      });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({
+      success: false,
+      message: expect.stringMatching(/Seulement les images/i),
+    });
+    expect(ImageManagement.uploadFromBuffer).not.toHaveBeenCalled();
   });
 
   it("modifierPharmacie: succès -> 200", async () => {
@@ -205,6 +273,51 @@ describe("Pharmacie controller", () => {
       .put("/api/pharmacie/modifierpharmacie")
       .field({ code_pharmacie: "PH001", nom_pharmacie: "X" });
     expect(res.status).toBe(200);
+  });
+
+  it("modifierPharmacie: photo valide -> upload Cloudinary et URL transmise", async () => {
+    ImageManagement.uploadFromBuffer.mockResolvedValue({ secure_url: "http://photo.url" });
+    ModelPharmacie.modifierPharmacie.mockResolvedValue({ success: true, message: "ok" });
+
+    const res = await request(app)
+      .put("/api/pharmacie/modifierpharmacie")
+      .field({ code_pharmacie: "PH001" })
+      .attach("photo", PNG_VALIDE, { filename: "photo.png", contentType: "image/png" });
+
+    expect(res.status).toBe(200);
+    expect(ImageManagement.uploadFromBuffer).toHaveBeenCalledTimes(1);
+    expect(ImageManagement.uploadFromBuffer.mock.calls[0][0]).toEqual(PNG_VALIDE);
+    expect(ImageManagement.uploadFromBuffer.mock.calls[0][1]).toMatch(/^PHARM-\d+-PH001$/);
+    expect(ModelPharmacie.modifierPharmacie).toHaveBeenCalledWith(
+      "PH001", undefined, "http://photo.url", undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, null,
+    );
+  });
+
+  it("modifierPharmacie: sans photo -> photo null (photo existante conservée)", async () => {
+    ModelPharmacie.modifierPharmacie.mockResolvedValue({ success: true, message: "ok" });
+    const res = await request(app)
+      .put("/api/pharmacie/modifierpharmacie")
+      .field({ code_pharmacie: "PH001", nom_pharmacie: "X" });
+
+    expect(res.status).toBe(200);
+    expect(ImageManagement.uploadFromBuffer).not.toHaveBeenCalled();
+    expect(ModelPharmacie.modifierPharmacie.mock.calls[0][2]).toBeNull();
+  });
+
+  it("modifierPharmacie: faux contenu image -> 400 sans upload", async () => {
+    const res = await request(app)
+      .put("/api/pharmacie/modifierpharmacie")
+      .field({ code_pharmacie: "PH001" })
+      .attach("photo", Buffer.from("Ceci est du texte, pas une image"), {
+        filename: "faux.png",
+        contentType: "image/png",
+      });
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/image valide|contenu non reconnu/i);
+    expect(ImageManagement.uploadFromBuffer).not.toHaveBeenCalled();
+    expect(ModelPharmacie.modifierPharmacie).not.toHaveBeenCalled();
   });
 
   it("modifierPharmacie: coordonnée seule -> 400", async () => {
