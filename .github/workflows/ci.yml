@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   tests:
-    name: Tests (Node 20)
+    name: Tests (Node 26)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -21,10 +21,10 @@ jobs:
       - name: Récupérer le dépôt
         uses: actions/checkout@v4
 
-      - name: Installer Node.js 20
+      - name: Installer Node.js 26
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "26"
 
       - name: Installer les dépendances depuis npm-shrinkwrap.json
         run: npm ci --no-audit --no-fund
@@ -67,10 +67,10 @@ jobs:
       - name: Récupérer le dépôt
         uses: actions/checkout@v4
 
-      - name: Installer Node.js 20
+      - name: Installer Node.js 26
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "26"
 
       - name: Installer les dépendances depuis npm-shrinkwrap.json
         run: npm ci --no-audit --no-fund
