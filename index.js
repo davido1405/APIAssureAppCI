@@ -20,6 +20,14 @@ const { gestionnaireErreurs } = require("./middleware/erreurs");
 
 const app = express();
 
+// Nécessaire derrière le reverse proxy de l'hébergeur (Railway/Render) :
+// sans ce réglage, express-rate-limit rejette X-Forwarded-For (erreur de
+// validation vue en prod le 24/10), et req.ip renvoie l'IP du proxy pour
+// TOUTES les requêtes, ce qui fait que le rate limit de /connexion compte
+// tous les utilisateurs dans le même compteur au lieu d'un par IP réelle.
+// "1" = on fait confiance au premier saut de proxy uniquement.
+app.set("trust proxy", 1);
+
 require("./config/firebase.config");
 
 // Documentation Swagger : exposée UNIQUEMENT hors production.
