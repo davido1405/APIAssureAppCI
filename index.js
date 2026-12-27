@@ -15,6 +15,7 @@ const expressJsdocSwagger = require("express-jsdoc-swagger");
 
 const bodyParser = require("body-parser");
 const logger = require("./logger");
+const firebase = require("./config/firebase.config");
 const { verifierJWT } = require("./middleware/auth");
 const { gestionnaireErreurs } = require("./middleware/erreurs");
 const { creerLimiteursConnexion } = require("./middleware/rateLimitConnexion");
@@ -338,4 +339,10 @@ app.listen(port, "0.0.0.0", () => {
     console.log(`Documentation sur: http://localhost:${port}/docs`);
   }
   logger.info(`Serveur démarré à ${new Date().toISOString()}`);
+  // Firebase est optionnel : sans configuration, l'API démarre normalement
+  // et les notifications push restent désactivées.
+  const notificationsPushActives = firebase.estConfigure();
+  console.log(
+    `Notifications push: ${notificationsPushActives ? "activées" : "désactivées (Firebase non configuré)"}`,
+  );
 });

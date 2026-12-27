@@ -12,6 +12,7 @@ jest.mock("../utils/calculdistances.js", () => ({
 }));
 
 const dataBase = require("../config/db_config.js");
+const NotificationService = require("../services/NotificationService.js");
 const Pharmacie = require("../models/pharmacie");
 
 function fabriquerConnexion({ affectedRows = 1 } = {}) {
@@ -31,6 +32,7 @@ function fabriquerConnexion({ affectedRows = 1 } = {}) {
 
 describe("modèle pharmacie - changement de garde", () => {
   beforeEach(() => jest.clearAllMocks());
+  afterEach(() => jest.restoreAllMocks());
 
   it("met à jour le statut de garde et libère la connexion", async () => {
     const { connexion, appels } = fabriquerConnexion();
@@ -80,6 +82,34 @@ describe("modèle pharmacie - changement de garde", () => {
     const reponse = await Pharmacie.mettreAJourStatutGarde("PHARM-1", true);
 
     expect(reponse.success).toBe(false);
+    expect(connexion.release).toHaveBeenCalledTimes(1);
+  });
+
+  it("sollicite le service push optionnel quand Firebase est configuré", async () => {
+    const { connexion } = fabriquerConnexion();
+    dataBase.getConnection.mockResolvedValue(connexion);
+    const notifier = jest
+      .spyOn(NotificationService, "notifierChangementGarde")
+      .mockResolvedValue({ success: true });
+
+    const reponse = await Pharmacie.mettreAJourStatutGarde("PHARM-1", true);
+
+    expect(reponse.success).toBe(true);
+    expect(notifier).toHaveBeenCalledWith("PHARM-1", true);
+    expect(connexion.release).toHaveBeenCalledTimes(1);
+  });
+
+  it("réussit la mise à jour même si Firebase échoue au moment du push", async () => {
+    const { connexion } = fabriquerConnexion();
+    dataBase.getConnection.mockResolvedValue(connexion);
+    jest
+      .spyOn(NotificationService, "notifierChangementGarde")
+      .mockRejectedValue(new Error("Firebase indisponible"));
+
+    const reponse = await Pharmacie.mettreAJourStatutGarde("PHARM-1", true);
+
+    expect(reponse.success).toBe(true);
+    expect(reponse.est_de_garde).toBe(true);
     expect(connexion.release).toHaveBeenCalledTimes(1);
   });
 });

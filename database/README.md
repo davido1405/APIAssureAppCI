@@ -145,10 +145,12 @@ disponibles. `PUT /api/pharmacie/modifierstatutgarde` ne fait plus qu'un
 `UPDATE` du statut de garde (plus aucune requête `newsletter`/`fcm_tokens`).
 
 Fichiers API supprimés : `routes/routes.newsLetters.js`,
-`controllers/controller.newsLetters.js`, `models/newsLetters.js`,
-`services/NotificationService.js`, `config/firebase.config.js`, ainsi que les
-tests associés. Dépendance `firebase-admin` retirée de `package.json` et
-`npm-shrinkwrap.json`.
+`controllers/controller.newsLetters.js`, `models/newsLetters.js`, ainsi que les
+tests associés. `config/firebase.config.js` et `services/NotificationService.js`
+sont conservés mais **optionnels** : sans configuration Firebase, l'API démarre
+et les notifications push sont désactivées ; la dépendance `firebase-admin`
+n'est chargée que si Firebase est configuré (absente de `package.json` et
+`npm-shrinkwrap.json` par défaut).
 
 Autres routes déjà retirées : `/api/abonnements/*`, `/api/notifications/*`,
 `/api/annonces/*`, `/api/pharmacie/statistiques*`.
@@ -170,5 +172,7 @@ Autres routes déjà retirées : `/api/abonnements/*`, `/api/notifications/*`,
 - Aucune connexion réelle à MySQL ou Cloudinary n'a été faite : `schema.sql`,
   `seed.sql` et `reconstruire.js` n'ont pas été exécutés contre une base réelle.
   Les tests Jest mockent la base et les services externes.
-- Vérifications effectuées : `npm.cmd test -- --runInBand` (15 suites,
-  150 tests OK) et `node --check` sur les fichiers JS modifiés.
+- Vérifications effectuées : `npm.cmd test -- --runInBand` (17 suites,
+  164 tests OK) et `node --check` sur les fichiers JS modifiés.
+- Démarrage en production sans Firebase vérifié : `GET /health` répond `200`,
+  les notifications push sont désactivées sans bloquer l'API.

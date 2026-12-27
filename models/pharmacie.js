@@ -1,6 +1,7 @@
 const dataBase = require("../config/db_config.js");
 
 const logger = require("../logger.js");
+const notificationPush = require("../services/NotificationService.js");
 
 const { degreesToRadians, distance } = require("../utils/calculdistances.js");
 const {
@@ -1115,6 +1116,29 @@ GROUP BY
           success: false,
           message: "Pharmacie introuvable",
         };
+      }
+
+      // Notifications push optionnelles : sans Firebase configuré, le service
+      // ne fait aucune requête et ne remet jamais en cause la mise à jour.
+      try {
+        const resultatNotification =
+          await notificationPush.notifierChangementGarde(
+            code_pharmacie,
+            est_de_garde,
+          );
+        if (
+          resultatNotification &&
+          resultatNotification.success === false &&
+          !resultatNotification.desactive
+        ) {
+          logger.warn(
+            `Notification push non envoyée pour la pharmacie ${code_pharmacie}: ${resultatNotification.message}`,
+          );
+        }
+      } catch (notificationError) {
+        logger.warn(
+          `Notification push non envoyée pour la pharmacie ${code_pharmacie}: ${notificationError.message}`,
+        );
       }
 
       logger.debug(

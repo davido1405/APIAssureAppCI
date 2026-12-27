@@ -44,8 +44,11 @@ Points d'attention :
   (Railway/Nginx) ; ne pas le définir en local.
 - Les secrets Cloudinary et `LOGTAIL_TOKEN` doivent être stockés dans le
   gestionnaire de secrets de l'hébergeur, pas dans le dépôt.
-- Firebase/FCM, les newsletters et les abonnements mobiles ont été retirés :
-  aucune variable Firebase n'est nécessaire.
+- Firebase est **optionnel** : aucune variable Firebase n'est nécessaire pour
+  déployer. Sans `FIREBASE_SERVICE_ACCOUNT` ni `serviceAccountKey.json`, l'API
+  démarre normalement et les notifications push sont désactivées (journal
+  « Notifications push désactivées », aucun `process.exit`). Pour les activer
+  plus tard : fournir le compte de service et installer `firebase-admin`.
 
 ## 2. Préproduction
 
@@ -122,6 +125,9 @@ Avant toute migration en production :
   répondent sans jeton ; une route protégée sans jeton répond `401`.
 - Vérifier en lecture seule dans MySQL que `jetons_revoques` existe, et que les
   journaux ne contiennent ni secret, ni jeton, ni mot de passe.
+- Si aucun secret Firebase n'est fourni, vérifier que le démarrage réussit et
+  que les journaux indiquent « Notifications push: désactivées (Firebase non
+  configuré) » sans erreur bloquante.
 - Confirmer dans Betterstack (Logtail + Uptime) que la source pointe vers
   l'URL finale de production `https://apiassureappci-production-7708.up.railway.app`
   et que le monitor `/health` est vert.
