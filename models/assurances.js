@@ -26,8 +26,6 @@ class assurance {
       logger.debug(
         `Erreur lors de la récupération de la liste des assurances erreur: ${error.message}`,
       );
-      console.log(error);
-      connexion.release();
       return {
         success: false,
         message: "Impossible de charger la liste des assurances du système",
@@ -74,11 +72,9 @@ class assurance {
         message: "Assurance ajouté avec succès au système",
       };
     } catch (error) {
-      connexion.release();
       logger.error(
         `Erreur lors de l'ajout de l'assurance... nom_assurance: ${nomAssurance} erreur: ${error.message}`,
       );
-      console.log(error);
       return {
         success: false,
         message: "Impossible d'ajouter cette assurance au système",
@@ -118,8 +114,6 @@ class assurance {
       logger.error(
         `Erreur lors de la modification de l'assurance id_assurance: ${id_assurance} erreur: ${error.message}`,
       );
-      connexion.release();
-      console.log(error);
       return {
         success: false,
         message: "Impossible de mettre à jour les informations de l'assurance",
@@ -161,7 +155,6 @@ class assurance {
       logger.error(
         `Erreur lors de la désactivation de l'assurance erreur: ${error.message}`,
       );
-      console.log(error);
 
       return {
         success: false,
@@ -202,8 +195,6 @@ class assurance {
       logger.error(
         `Erreur lors de la désactivation de l'assurance erreur: ${error.message}`,
       );
-      connexion.release();
-      console.log(error);
 
       return {
         success: false,

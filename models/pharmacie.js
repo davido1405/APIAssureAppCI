@@ -1,11 +1,13 @@
 const dataBase = require("../config/db_config.js");
 
 const logger = require("../logger.js");
+const notificationPush = require("../services/NotificationService.js");
 
 const { degreesToRadians, distance } = require("../utils/calculdistances.js");
-
-const notificationPush = require("../services/NotificationService.js");
-const { log } = require("winston");
+const {
+  estVide,
+  analyserCoordonnees,
+} = require("../utils/coordonnees.js");
 
 class Pharmacie {
   static randomAlphaNum(length) {
@@ -105,7 +107,6 @@ GROUP BY
       logger.error(
         `Erreur lors de la récupération du profil de la pharmacie associé au gérant: ${code_gerant}`,
       );
-      console.log(error);
       return {
         success: false,
         message: "Impossible de récupérer le profil de la pharmacie",
@@ -165,7 +166,7 @@ GROUP BY
         j += 1;
       }
 
-      connexion.commit();
+      await connexion.commit();
       logger.debug(`${i} nouvelle(s) assurance(s) ajoutée(s)`);
 
       logger.debug(
@@ -181,7 +182,6 @@ GROUP BY
         `Erreur lors de l'ajout des assurances acceptées par pharmacie: ${codePharmacie}`,
       );
       await connexion.rollback();
-      console.log(error);
       return {
         success: false,
         message:
@@ -243,7 +243,7 @@ GROUP BY
       const Resultatpharmacies = requete[0];
       let pharmacieFiltre = Resultatpharmacies;
 
-      logger.debug(`Filtrage par adresse... adresse: ${adresse_utilisateur}`);
+      logger.debug(`Filtrage par adresse...`);
       if (adresse_utilisateur) {
         pharmacieFiltre = pharmacieFiltre.filter((pharmacie) => {
           return pharmacie.adresse_fournit
@@ -285,7 +285,6 @@ GROUP BY
       logger.error(
         `Erreur récupération des pharmacies... erreur: ${error.message}`,
       );
-      console.log(error);
       return {
         success: false,
         message:
@@ -401,7 +400,6 @@ GROUP BY
       logger.error(
         `Erreur lors de la recherche de pharmacie erreur: ${error.message}`,
       );
-      console.log(error);
       return {
         success: false,
         message:
@@ -429,20 +427,6 @@ GROUP BY
   ) {
     const connexion = await dataBase.getConnection();
 
-    console.log("=== MODÈLE: PARAMÈTRES REÇUS ===");
-    console.log("code_gerant:", code_gerant);
-    console.log("nom_pharmacie:", nom_pharmacie);
-    console.log("photo_pharmacie:", photo_pharmacie);
-    console.log("numero_pharmacie:", numero_pharmacie);
-    console.log("horaires_en_semaine:", horaires_en_semaine);
-    console.log("horaires_samedi:", horaires_samedi);
-    console.log("horaires_dimanche,:", horaires_dimanche);
-    console.log("latitude:", latitude, "| Type:", typeof latitude);
-    console.log("longitude:", longitude, "| Type:", typeof longitude);
-    console.log("ville_pharmacie:", ville_pharmacie);
-    console.log("adresse_fournit:", adresse_fournit);
-    console.log("email_pharmacie:", email_pharmacie);
-    console.log("liste_assurance_accepte:", liste_assurance_accepte);
 
     // ✅ Validation : la photo et l'email sont facultatifs (inscription en
     //    plusieurs étapes). Seuls les champs indispensables à l'identification
@@ -455,8 +439,8 @@ GROUP BY
         horaires_en_semaine &&
         horaires_samedi &&
         horaires_dimanche !== undefined &&
-        latitude !== undefined && // ✅ Accepte 0
-        longitude !== undefined && // ✅ Accepte 0
+        !estVide(latitude) &&
+        !estVide(longitude) &&
         ville_pharmacie &&
         adresse_fournit &&
         Array.isArray(liste_assurance_accepte)
@@ -472,8 +456,8 @@ GROUP BY
         horaires_en_semaine: horaires_en_semaine,
         horaires_samedi: horaires_samedi,
         horaires_dimanche: horaires_dimanche !== undefined,
-        latitude: latitude !== undefined,
-        longitude: longitude !== undefined,
+        latitude: !estVide(latitude),
+        longitude: !estVide(longitude),
         ville_pharmacie: !!ville_pharmacie,
         adresse_fournit: !!adresse_fournit,
         liste_assurance_accepte: Array.isArray(liste_assurance_accepte),
@@ -494,7 +478,6 @@ GROUP BY
       };
     }
 
-    console.log("✅ VALIDATION RÉUSSIE");
 
     // ✅ Validation email (uniquement s'il est fourni)
     if (email_pharmacie) {
@@ -509,27 +492,24 @@ GROUP BY
       }
     }
 
-    // ✅ Validation coordonnées GPS
-    if (
-      isNaN(latitude) ||
-      isNaN(longitude) ||
-      latitude < -90 ||
-      latitude > 90 ||
-      longitude < -180 ||
-      longitude > 180
-    ) {
+    // ✅ Validation coordonnées GPS (obligatoires et situées en Côte d'Ivoire)
+    const analysePosition = analyserCoordonnees(latitude, longitude);
+    if (analysePosition.statut !== "ok") {
       connexion.release();
-      logger.debug(`Coordonnées GPS invalides`);
+      logger.debug(
+        `Coordonnées GPS invalides (${analysePosition.statut}): [latitude: ${latitude}, longitude: ${longitude}]`,
+      );
       return {
         success: false,
-        message: "Coordonnées GPS invalides",
+        message: analysePosition.message,
       };
     }
+    latitude = analysePosition.latitude;
+    longitude = analysePosition.longitude;
 
     await connexion.beginTransaction();
 
     try {
-      console.log("✅ Transaction démarrée");
       logger.debug(`Ajout de la pharmacie...`);
 
       logger.debug(
@@ -546,14 +526,12 @@ GROUP BY
           `Utilisateur introuvable il doit s'inscrire. utilisateur: ${code_gerant}`,
         );
         await connexion.rollback();
-        connexion.release();
         return {
           success: false,
           message: "Utilisateur introuvable. Veuillez d'abord vous inscrire.",
         };
       }
 
-      console.log("✅ Utilisateur trouvé");
 
       logger.debug(`Vérification s'il ne gère pas déjà une pharmacie...`);
       // Vérifier que l'utilisateur n'est pas déjà gérant
@@ -565,7 +543,6 @@ GROUP BY
       if (rowsGerant.length > 0) {
         logger.debug(`Utilisateur déjà gérant d'une pharmacie`);
         await connexion.rollback();
-        connexion.release();
         return {
           success: false,
           message: "Vous êtes déjà gérant d'une pharmacie active.",
@@ -584,7 +561,6 @@ GROUP BY
           `Une pharmacie avec ce nom existe déjà => pharmacie: ${rowsDoublon.nom_pharmacie}`,
         );
         await connexion.rollback();
-        connexion.release();
         return {
           success: false,
           message: "Une pharmacie avec ce nom existe déjà.",
@@ -592,14 +568,12 @@ GROUP BY
       }
       logger.debug(`Vérification de doublon ok ✅`);
 
-      console.log("✅ Vérifications passées");
 
       logger.debug(`Génération du code_pharmacie...`);
       // Générer le code pharmacie
       const code_pharma = this.genererCodePharmacie();
 
       logger.debug(`Code_pharmacie généré code_pharmacie: ${code_pharma}`);
-      console.log("✅ Code pharmacie généré:", code_pharma);
 
       logger.debug(`Enregistrement de la pharmacie...`);
 
@@ -638,7 +612,6 @@ GROUP BY
 
       logger.debug(`Horaires enregistrées`);
 
-      console.log("✅ Pharmacie insérée");
 
       logger.debug(`Vérification existance de la ville`);
       // Récupérer l'id_ville
@@ -651,7 +624,6 @@ GROUP BY
       if (verifVille.length > 0) {
         logger.debug(`La ville existe déjà`);
         id_ville = verifVille[0].id_ville;
-        console.log("✅ Ville trouvée:", id_ville);
       } else {
         logger.debug(`La ville n'existe pas. Ajout...`);
         const [ajouterVille] = await connexion.query(
@@ -660,7 +632,6 @@ GROUP BY
         );
         id_ville = ajouterVille.insertId;
         logger.debug(`Ville ajoutée avec succès ! id_ville: ${id_ville}`);
-        console.log("✅ Ville créée:", id_ville);
       }
 
       logger.debug(`Association de la ville à la pharmacie...`);
@@ -672,7 +643,6 @@ GROUP BY
         [code_pharma, latitude, longitude, adresse_fournit, id_ville],
       );
 
-      console.log("✅ Adresse insérée");
       logger.debug(
         `Association de la ville à la pharmacie effectuée avec succès !`,
       );
@@ -685,7 +655,6 @@ GROUP BY
         [resultAdresse.insertId, code_pharma],
       );
 
-      console.log("✅ id_adresse mise à jour");
 
       let i = 0;
       // Ajouter les assurances acceptées
@@ -710,7 +679,6 @@ GROUP BY
           );
           id_assurance = resultAssurance.insertId;
           logger.debug(`Assurance ajoutée avec succès !`);
-          console.log("✅ Assurance ajoutée:", nomAssurance);
           i += 1;
         }
 
@@ -721,7 +689,6 @@ GROUP BY
       }
       logger.debug(`${i} nouvelles assurances ajoutée au système`);
 
-      console.log("✅ Assurances ajoutées:", liste_assurance_accepte.length);
 
       logger.debug(
         `Enregistrement de l'utilisateur dans la table des gérants...`,
@@ -733,7 +700,6 @@ GROUP BY
       );
 
       logger.debug(`Utilisateur ajouté avec succès!`);
-      console.log("✅ Gérant enregistré");
 
       logger.debug(`Mise à jour du type utilisateur dans la table utilisateur`);
       // Mettre à jour le type utilisateur
@@ -746,11 +712,9 @@ GROUP BY
         `Type utilisateur mis à jour pour utilisateur: ${code_gerant}`,
       );
 
-      console.log("✅ Type utilisateur mis à jour");
 
       // Valider toutes les opérations
       await connexion.commit();
-      console.log("✅ Transaction validée");
       logger.debug(
         `Fin de toutes les transactions. Pharmacie ajoutée avec succès !`,
       );
@@ -768,16 +732,12 @@ GROUP BY
         `Erreur lors de l'ajout de la pharmacie. Erreur: ${error.message}`,
       );
       await connexion.rollback();
-      console.error("❌ Erreur transaction:", error);
-      console.error("Stack:", error.stack);
       return {
         success: false,
         message: "Impossible d'enregistrer cette pharmacie",
-        error: error.message,
       };
     } finally {
       connexion.release();
-      console.log("✅ Connexion relâchée");
     }
   }
 
@@ -801,20 +761,6 @@ GROUP BY
 
     logger.debug(`Mise à jour du profil de la pharmacie...`);
 
-    console.log("=== MODÈLE: MODIFICATION PHARMACIE ===");
-    console.log("code_pharmacie:", code_pharmacie);
-    console.log("nom_pharmacie:", nom_pharmacie);
-    console.log("photo_pharmacie:", photo_pharmacie);
-    console.log("numero_pharmacie:", numero_pharmacie);
-    console.log("horaires_en_semaine:", horaires_en_semaine);
-    console.log("horaires_samedi:", horaires_samedi);
-    console.log("horaires_dimanche,:", horaires_dimanche);
-    console.log("latitude:", latitude, "| Type:", typeof latitude);
-    console.log("longitude:", longitude, "| Type:", typeof longitude);
-    console.log("ville_pharmacie:", ville_pharmacie);
-    console.log("adresse_fournit:", adresse_fournit);
-    console.log("email_pharmacie:", email_pharmacie);
-    console.log("liste_assurance_accepte:", liste_assurance_accepte);
 
     // ✅ Validation du code pharmacie (obligatoire)
     if (!code_pharmacie) {
@@ -832,7 +778,7 @@ GROUP BY
       const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       if (!emailRegex.test(email_pharmacie)) {
         logger.debug(
-          `Format de l'email fournit incorrecte email: ${email_pharmacie}`,
+          `Format de l'email fourni incorrect`,
         );
         connexion.release();
         return {
@@ -843,32 +789,40 @@ GROUP BY
     }
     logger.debug(`Email validé avec succès `);
 
-    // ✅ Validation coordonnées GPS si fournies
-    if (latitude !== undefined && longitude !== undefined) {
+    // ✅ Validation coordonnées GPS si fournies : les deux valeurs sont
+    //    exigées et doivent être situées en Côte d'Ivoire.
+    const latitudeFournie =
+      latitude !== undefined &&
+      latitude !== null &&
+      String(latitude).trim() !== "";
+    const longitudeFournie =
+      longitude !== undefined &&
+      longitude !== null &&
+      String(longitude).trim() !== "";
+
+    if (latitudeFournie || longitudeFournie) {
       logger.debug(`Validation des coordonnées GPS...`);
-      if (
-        isNaN(latitude) ||
-        isNaN(longitude) ||
-        latitude < -90 ||
-        latitude > 90 ||
-        longitude < -180 ||
-        longitude > 180
-      ) {
+      const analysePosition = analyserCoordonnees(latitude, longitude);
+      if (analysePosition.statut !== "ok") {
         logger.debug(
-          `Coordonnées GPS invalides. Coordonnées: [latitude: ${latitude}, longitude: ${longitude}]`,
+          `Coordonnées GPS invalides (${analysePosition.statut}). Coordonnées: [latitude: ${latitude}, longitude: ${longitude}]`,
         );
         connexion.release();
         return {
           success: false,
-          message: "Coordonnées GPS invalides",
+          message: analysePosition.message,
         };
       }
+      latitude = analysePosition.latitude;
+      longitude = analysePosition.longitude;
+    } else {
+      latitude = undefined;
+      longitude = undefined;
     }
 
     await connexion.beginTransaction();
 
     try {
-      console.log("✅ Transaction démarrée");
 
       logger.debug(`Verifier que la pharmacie existe déjà`);
 
@@ -881,14 +835,12 @@ GROUP BY
       if (rowsPharmacie.length === 0) {
         logger.debug(`Pharmacie inexistante`);
         await connexion.rollback();
-        connexion.release();
         return {
           success: false,
           message: "Pharmacie introuvable",
         };
       }
 
-      console.log("✅ Pharmacie trouvée");
 
       const pharmacieActuelle = rowsPharmacie[0];
 
@@ -907,7 +859,6 @@ GROUP BY
         if (rowsDoublon.length > 0) {
           logger.debug(`Une pharmacie existe déjà avec ce nom`);
           await connexion.rollback();
-          connexion.release();
           return {
             success: false,
             message: "Une autre pharmacie avec ce nom existe déjà.",
@@ -947,11 +898,8 @@ GROUP BY
         WHERE code_pharmacie = ?
       `;
 
-        console.log("Update query pharmacie:", updateQueryPharmacie);
-        console.log("Values:", updateValuesPharmacie);
 
         await connexion.query(updateQueryPharmacie, updateValuesPharmacie);
-        console.log("✅ Table pharmacie mise à jour");
       }
 
       //Mise à jour horaires pharmacie
@@ -1014,7 +962,6 @@ GROUP BY
             let id_ville;
             if (verifVille.length > 0) {
               id_ville = verifVille[0].id_ville;
-              console.log("✅ Ville trouvée:", id_ville);
 
               logger.debug(`Nouvelle ville existe déjà dans la BD`);
             } else {
@@ -1024,7 +971,6 @@ GROUP BY
                 [ville_pharmacie],
               );
               id_ville = ajouterVille.insertId;
-              console.log("✅ Ville créée:", id_ville);
 
               logger.debug(`Nouvelle ville ajoutée avec succès !`);
             }
@@ -1042,20 +988,15 @@ GROUP BY
             WHERE id_adresse = ?
           `;
 
-            console.log("Update query adresse:", updateQueryAdresse);
-            console.log("Values:", updateValuesAdresse);
 
             await connexion.query(updateQueryAdresse, updateValuesAdresse);
-            console.log("✅ Adresse mise à jour");
           }
         } else {
-          console.log("⚠️ Pas d'adresse existante");
         }
       }
 
       // ✅ 3. MISE À JOUR ASSURANCES
       if (liste_assurance_accepte && Array.isArray(liste_assurance_accepte)) {
-        console.log("=== MISE À JOUR ASSURANCES ===");
 
         logger.debug(`Mise à jour des nouvelles assurances acceptées...`);
 
@@ -1069,7 +1010,6 @@ GROUP BY
         );
 
         logger.debug(`Ancienne assurances supprimées avec succès !`);
-        console.log("✅ Anciennes assurances supprimées");
 
         logger.debug(`Ajout des nouvelles assurances...`);
         let i = 0;
@@ -1122,7 +1062,6 @@ GROUP BY
 
       // ✅ Valider la transaction
       await connexion.commit();
-      console.log("✅ Transaction validée");
       logger.debug(
         `Mise à jour profil pharmacie éffectuée avec succès  pour pharmacie: ${code_pharmacie}`,
       );
@@ -1141,106 +1080,10 @@ GROUP BY
         `Erreur lors de la mise à jour du profil de la pharmacie ${code_pharmacie}`,
       );
       await connexion.rollback();
-      console.error("❌ Erreur transaction:", error);
-      console.error("Stack:", error.stack);
       return {
         success: false,
         message: "Impossible de modifier cette pharmacie",
-        error: error.message,
       };
-    } finally {
-      connexion.release();
-      console.log("✅ Connexion relâchée");
-    }
-  }
-
-  //Récupérer les statistiques la pharmacie
-  static async recupererStatistiques(code_pharmacie) {
-    const connexion = await dataBase.getConnection();
-
-    try {
-      //Vérifier l'existance de la pharmacie
-      const req1 = await connexion.query(
-        "SELECT code_pharmacie FROM pharmacie WHERE code_pharmacie=?",
-        [code_pharmacie],
-      );
-      const pharma = req1[0][0].code_pharmacie;
-
-      if (!pharma) {
-        return {
-          success: false,
-          message: "Aucune pharmacie ne correspond à ce code",
-        };
-      }
-
-      // 1. Statistiques de base
-      const [statsBase] = await connexion.query(
-        `
-      SELECT 
-        (SELECT COUNT(*) FROM vues_pharmacie WHERE code_pharmacie = ?) as total_vues,
-        (SELECT COUNT(*) FROM newsletter WHERE code_pharmacie = ? AND id_statut = 1) as total_abonnes,
-        (SELECT COUNT(*) FROM annonce WHERE code_pharmacie = ? AND id_statut = 1) as annonces_actives,
-        (SELECT COUNT(*) FROM newsletter WHERE code_pharmacie = ?) as newsletters_envoyees
-    `,
-        [code_pharmacie, code_pharmacie, code_pharmacie, code_pharmacie],
-      );
-
-      // 2. Vues par jour (7 derniers jours)
-      const [vuesParJour] = await connexion.query(
-        `
-      SELECT 
-        DATE(date_vue) as date,
-        COUNT(*) as nb_vues
-      FROM vues_pharmacie
-      WHERE code_pharmacie = ?
-        AND date_vue >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
-      GROUP BY DATE(date_vue)
-      ORDER BY date
-    `,
-        [code_pharmacie],
-      );
-
-      // 3. Évolution abonnés (6 derniers mois)
-      const [evolutionAbonnes] = await connexion.query(
-        `
-      SELECT 
-        DATE_FORMAT(date_abonnement, '%Y-%m') as mois,
-        COUNT(*) as nouveaux_abonnes
-      FROM newsletter
-      WHERE code_pharmacie = ?
-        AND date_abonnement >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)
-      GROUP BY DATE_FORMAT(date_abonnement, '%Y-%m')
-      ORDER BY mois
-    `,
-        [code_pharmacie],
-      );
-
-      // 5. Assurances acceptées
-      const [assurances] = await connexion.query(
-        `
-      SELECT 
-        ass.nom_assurance,
-        ass.id_assurance
-      FROM pharmacie_assurance pa
-      INNER JOIN assurances ass ON pa.id_assurance = ass.id_assurance
-      WHERE pa.code_pharmacie = ?
-    `,
-        [code_pharmacie],
-      );
-
-      return {
-        stats_base: statsBase[0],
-        vues_par_jour: vuesParJour,
-        evolution_abonnes: evolutionAbonnes,
-        top_annonces: topAnnonces,
-        assurances: assurances,
-      };
-    } catch (error) {
-      logger.error(
-        `Erreur lors de la récupération des statistique de la pharmacie ${code_pharmacie} erreur: ${error.message}`,
-      );
-      console.log(error);
-      connexion.release();
     } finally {
       connexion.release();
     }
@@ -1274,46 +1117,30 @@ GROUP BY
           message: "Pharmacie introuvable",
         };
       }
-      logger.debug(
-        `Récupération des infos de la pharmacie ainsi que le fcm_token des abonnés`,
-      );
-      // Récupérer tous les abonnés de la pharmacie et son nom
-      const [infos] = await connexion.query(
-        `SELECT 
-    u.fcm_tokens as token,
-    p.nom_pharmacie 
-   FROM utilisateurs u 
-   INNER JOIN newsletter as n ON n.code_utilisateur = u.code_utilisateur 
-   INNER JOIN pharmacie as p ON p.code_pharmacie = n.code_pharmacie 
-   WHERE n.code_pharmacie = ? 
-   AND u.fcm_tokens IS NOT NULL`,
-        [code_pharmacie],
-      );
 
-      if (infos.length > 0) {
-        const nomPharmacie = infos[0].nom_pharmacie; // ✅ Récupérer le nom une seule fois
-
-        logger.debug(`Envoie des notifications aux différents abonné...`);
-        for (const info of infos) {
-          // ✅ "of" au lieu de "in"
-          console.log("Envoi notification à:", info.token);
-
-          const notificationData = {
-            titre: "Mise à jour statut de garde",
-            message: est_de_garde
-              ? `La pharmacie ${nomPharmacie} est actuellement de garde`
-              : `La pharmacie ${nomPharmacie} n'est plus de garde`,
-            type: "Information",
-          };
-
-          await notificationPush.envoyerNotificationUnique(
-            notificationData,
-            info.token,
+      // Notifications push optionnelles : sans Firebase configuré, le service
+      // ne fait aucune requête et ne remet jamais en cause la mise à jour.
+      try {
+        const resultatNotification =
+          await notificationPush.notifierChangementGarde(
+            code_pharmacie,
+            est_de_garde,
+          );
+        if (
+          resultatNotification &&
+          resultatNotification.success === false &&
+          !resultatNotification.desactive
+        ) {
+          logger.warn(
+            `Notification push non envoyée pour la pharmacie ${code_pharmacie}: ${resultatNotification.message}`,
           );
         }
-
-        logger.debug(`✅ ${infos.length} notification(s) envoyée(s)`);
+      } catch (notificationError) {
+        logger.warn(
+          `Notification push non envoyée pour la pharmacie ${code_pharmacie}: ${notificationError.message}`,
+        );
       }
+
       logger.debug(
         `${est_de_garde ? "Pharmacie marquée comme de garde" : "Pharmacie marquée comme n'étant plus de garde"}`,
       );
@@ -1329,11 +1156,9 @@ GROUP BY
       logger.error(
         `Erreur lors de la mise à jour du statut de garde erreur: ${error.message}`,
       );
-      console.error("❌ Erreur mettreAJourStatutGarde:", error);
       return {
         success: false,
         message: "Erreur lors de la mise à jour",
-        error: error.message,
       };
     } finally {
       connexion.release();

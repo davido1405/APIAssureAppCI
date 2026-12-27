@@ -13,7 +13,6 @@ jest.mock("../utils/calculdistances.js", () => ({
   degreesToRadians: jest.fn(),
   distance: jest.fn(),
 }));
-jest.mock("../services/NotificationService.js", () => ({}));
 
 const dataBase = require("../config/db_config.js");
 const Pharmacie = require("../models/pharmacie");
@@ -61,8 +60,8 @@ describe("modèle pharmacie — création multi-étapes", () => {
       "08:00-18:00",
       "08:00-13:00",
       "Fermée",
-      0,
-      0,
+      5.3,
+      -4.0,
       "Abidjan",
       "Rue 12",
       null,
@@ -135,6 +134,82 @@ describe("modèle pharmacie — création multi-étapes", () => {
     expect(reponse.success).toBe(false);
     expect(reponse.message).toBe("Veuillez vérifier tous les champs");
     expect(reponse.failed_fields).toContain("nom_pharmacie");
+    expect(connexion.beginTransaction).not.toHaveBeenCalled();
+  });
+
+  it("refuse des coordonnées GPS absentes", async () => {
+    const { connexion } = fabriquerConnexion();
+    dataBase.getConnection.mockResolvedValue(connexion);
+
+    const reponse = await Pharmacie.ajouterPharmacie(
+      "GER001", "Pharmacie Test", null, "01020304",
+      "08:00-18:00", "08:00-13:00", "Fermée",
+      undefined, undefined, "Abidjan", "Rue 12", null, [],
+    );
+
+    expect(reponse.success).toBe(false);
+    expect(reponse.failed_fields).toEqual(
+      expect.arrayContaining(["latitude", "longitude"]),
+    );
+    expect(connexion.beginTransaction).not.toHaveBeenCalled();
+  });
+
+  it("refuse les coordonnées (0,0)", async () => {
+    const { connexion } = fabriquerConnexion();
+    dataBase.getConnection.mockResolvedValue(connexion);
+
+    const reponse = await Pharmacie.ajouterPharmacie(
+      "GER001", "Pharmacie Test", null, "01020304",
+      "08:00-18:00", "08:00-13:00", "Fermée",
+      0, 0, "Abidjan", "Rue 12", null, [],
+    );
+
+    expect(reponse.success).toBe(false);
+    expect(reponse.message).toMatch(/0,0/);
+    expect(connexion.beginTransaction).not.toHaveBeenCalled();
+  });
+
+  it("refuse une position hors Côte d'Ivoire (-38, 69)", async () => {
+    const { connexion } = fabriquerConnexion();
+    dataBase.getConnection.mockResolvedValue(connexion);
+
+    const reponse = await Pharmacie.ajouterPharmacie(
+      "GER001", "Pharmacie Test", null, "01020304",
+      "08:00-18:00", "08:00-13:00", "Fermée",
+      -38, 69, "Abidjan", "Rue 12", null, [],
+    );
+
+    expect(reponse.success).toBe(false);
+    expect(reponse.message).toMatch(/Côte d'Ivoire/);
+    expect(connexion.beginTransaction).not.toHaveBeenCalled();
+  });
+
+  it("refuse une latitude et une longitude inversées", async () => {
+    const { connexion } = fabriquerConnexion();
+    dataBase.getConnection.mockResolvedValue(connexion);
+
+    const reponse = await Pharmacie.ajouterPharmacie(
+      "GER001", "Pharmacie Test", null, "01020304",
+      "08:00-18:00", "08:00-13:00", "Fermée",
+      -4.008256, 5.359951, "Abidjan", "Rue 12", null, [],
+    );
+
+    expect(reponse.success).toBe(false);
+    expect(reponse.message).toMatch(/invers/i);
+    expect(connexion.beginTransaction).not.toHaveBeenCalled();
+  });
+
+  it("refuse des coordonnées absentes à la modification du profil", async () => {
+    const { connexion } = fabriquerConnexion();
+    dataBase.getConnection.mockResolvedValue(connexion);
+
+    const reponse = await Pharmacie.modifierPharmacie(
+      "PHARM-1", undefined, null, undefined, undefined, undefined, undefined,
+      undefined, -4, undefined, undefined, undefined, null,
+    );
+
+    expect(reponse.success).toBe(false);
+    expect(reponse.message).toMatch(/latitude ET la longitude/i);
     expect(connexion.beginTransaction).not.toHaveBeenCalled();
   });
 });

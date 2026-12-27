@@ -1,156 +1,52 @@
 // services/NotificationService.js
+//
+// Service de notifications push optionnel. Si Firebase n'est pas configuré
+// (aucune variable FIREBASE_SERVICE_ACCOUNT, aucun serviceAccountKey.json ou
+// dépendance firebase-admin absente), toutes les méthodes retournent un échec
+// explicite « notifications push indisponibles / désactivées » sans lever
+// d'exception et sans faire échouer les traitements métier.
 
-const { messaging } = require("../config/firebase.config");
-const dataBase = require("../config/db_config");
+const logger = require("../logger.js");
+const { getMessaging, estConfigure } = require("../config/firebase.config.js");
+const dataBase = require("../config/db_config.js");
 
 class NotificationService {
   /**
-   * Envoyer une notification push à plusieurs utilisateurs
-   *
-   * @param {Object} notificationData - Données de la notification
-   * @param {string} notificationData.titre - Titre de la notification
-   * @param {string} notificationData.message - Corps du message
-   * @param {string} notificationData.image_url - URL de l'image (optionnel)
-   * @param {string} notificationData.type - Type de notification (annonce, newsletter, etc.)
-   * @param {Object} notificationData.data - Données supplémentaires
-   * @param {Array<string>} tokens - Liste des tokens FCM
-   * @returns {Promise<Object>} Résultat de l'envoi
+   * Indique si les notifications push sont disponibles.
    */
-  static async envoyerNotificationMultiple(notificationData, tokens) {
+  static estDisponible() {
+    if (typeof estConfigure === "function") {
+      return estConfigure();
+    }
     try {
-      console.log("=== ENVOI NOTIFICATION PUSH ===");
-      console.log("Titre:", notificationData.titre);
-      console.log("Nombre de tokens:", tokens.length);
-
-      if (tokens.length === 0) {
-        return {
-          success: false,
-          message: "Aucun token fourni",
-          nb_envoyes: 0,
-          nb_recus: 0,
-        };
-      }
-
-      // Préparer le payload
-      const payload = this.creerPayload(notificationData);
-
-      // Envoyer en batch (Firebase limite à 500 tokens par batch)
-      const batchSize = 500;
-      let totalEnvoyes = 0;
-      let totalRecus = 0;
-      const tokensInvalides = [];
-
-      for (let i = 0; i < tokens.length; i += batchSize) {
-        const batch = tokens.slice(i, i + batchSize);
-
-        try {
-          const response = await messaging.sendEachForMulticast({
-            ...payload,
-            tokens: batch,
-          });
-
-          totalEnvoyes += batch.length;
-          totalRecus += response.successCount;
-
-          console.log(
-            `✅ Batch ${Math.floor(i / batchSize) + 1}: ${response.successCount}/${batch.length} envoyés`,
-          );
-
-          // Collecter les tokens invalides
-          if (response.failureCount > 0) {
-            response.responses.forEach((resp, index) => {
-              if (!resp.success) {
-                const error = resp.error;
-
-                // Codes d'erreur indiquant un token invalide
-                if (
-                  error?.code === "messaging/invalid-registration-token" ||
-                  error?.code === "messaging/registration-token-not-registered"
-                ) {
-                  tokensInvalides.push(batch[index]);
-                }
-              }
-            });
-          }
-        } catch (error) {
-          console.error(
-            `❌ Erreur batch ${Math.floor(i / batchSize) + 1}:`,
-            error,
-          );
-        }
-      }
-
-      // Nettoyer les tokens invalides
-      if (tokensInvalides.length > 0) {
-        await this.nettoyerTokensInvalides(tokensInvalides);
-      }
-
-      console.log(
-        `✅ Total: ${totalRecus}/${totalEnvoyes} notifications envoyées`,
-      );
-
-      return {
-        success: true,
-        message: "Notifications envoyées",
-        nb_envoyes: totalEnvoyes,
-        nb_recus: totalRecus,
-        nb_echecs: totalEnvoyes - totalRecus,
-      };
+      getMessaging();
+      return true;
     } catch (error) {
-      console.error("❌ Erreur envoyerNotificationMultiple:", error);
-      return {
-        success: false,
-        message: "Erreur lors de l'envoi",
-        error: error.message,
-      };
+      return false;
     }
   }
 
   /**
-   * Envoyer une notification à un seul utilisateur
+   * Nettoie et déduplique une liste de tokens FCM.
    */
-  static async envoyerNotificationUnique(notificationData, token) {
-    try {
-      console.log("=== ENVOI NOTIFICATION UNIQUE ===");
-      console.log("Token:", token.substring(0, 20) + "...");
-
-      const payload = this.creerPayload(notificationData);
-
-      const response = await messaging.send({
-        ...payload,
-        token: token,
-      });
-
-      console.log("✅ Notification envoyée:", response);
-
-      return {
-        success: true,
-        message: "Notification envoyée",
-        messageId: response,
-      };
-    } catch (error) {
-      console.error("❌ Erreur envoyerNotificationUnique:", error);
-
-      // Gérer les tokens invalides
-      if (
-        error.code === "messaging/invalid-registration-token" ||
-        error.code === "messaging/registration-token-not-registered"
-      ) {
-        await this.nettoyerTokensInvalides([token]);
-      }
-
-      return {
-        success: false,
-        message: "Erreur lors de l'envoi",
-        error: error.message,
-      };
+  static extraireTokens(tokens) {
+    if (!Array.isArray(tokens)) {
+      return [];
     }
+    return Array.from(
+      new Set(
+        tokens
+          .flatMap((token) => String(token || "").split(","))
+          .map((token) => token.trim())
+          .filter(Boolean),
+      ),
+    );
   }
 
   /**
-   * Créer le payload de notification
+   * Construit le payload FCM commun aux applications mobiles.
    */
-  static creerPayload(notificationData) {
+  static creerPayload(notificationData = {}) {
     const {
       titre,
       message,
@@ -160,16 +56,22 @@ class NotificationService {
       data = {},
     } = notificationData;
 
+    const donnees = Object.fromEntries(
+      Object.entries(data)
+        .filter(([, valeur]) => valeur !== undefined && valeur !== null)
+        .map(([cle, valeur]) => [cle, String(valeur)]),
+    );
+
     return {
       notification: {
-        title: titre,
-        body: message,
+        title: titre || "",
+        body: message || "",
         image: image_url || undefined,
       },
       data: {
         type: type || "general",
         click_action: "FLUTTER_NOTIFICATION_CLICK",
-        ...data,
+        ...donnees,
       },
       android: {
         priority: priorite === "high" ? "high" : "normal",
@@ -194,165 +96,251 @@ class NotificationService {
   }
 
   /**
-   * Nettoyer les tokens invalides de la base de données
+   * Envoie une notification push à plusieurs tokens FCM.
+   * Firebase limite chaque envoi multicast à 500 tokens.
    */
-  static async nettoyerTokensInvalides(tokens) {
-    if (tokens.length === 0) return;
+  static async envoyerNotificationMultiple(notificationData, tokens) {
+    const tokensValides = this.extraireTokens(tokens);
 
-    let connexion;
+    if (tokensValides.length === 0) {
+      return {
+        success: false,
+        message: "Aucun token fourni",
+        nb_envoyes: 0,
+        nb_recus: 0,
+        nb_echecs: 0,
+      };
+    }
+
+    if (!this.estDisponible()) {
+      return {
+        success: false,
+        message: "Notifications push indisponibles (Firebase non configuré)",
+        nb_envoyes: 0,
+        nb_recus: 0,
+        nb_echecs: 0,
+        desactive: true,
+      };
+    }
+
+    let messaging;
+    try {
+      messaging = getMessaging();
+    } catch (error) {
+      logger.error(
+        `Firebase indisponible pour l'envoi des notifications push : ${error.message}`,
+      );
+      return {
+        success: false,
+        message: "Notifications push indisponibles",
+        nb_envoyes: 0,
+        nb_recus: 0,
+        nb_echecs: 0,
+        error: error.message,
+      };
+    }
+
+    const payload = this.creerPayload(notificationData);
+    const batchSize = 500;
+    let totalEnvoyes = 0;
+    let totalRecus = 0;
+    const tokensInvalides = [];
+
+    for (let i = 0; i < tokensValides.length; i += batchSize) {
+      const batch = tokensValides.slice(i, i + batchSize);
+      try {
+        const response = await messaging.sendEachForMulticast({
+          ...payload,
+          tokens: batch,
+        });
+
+        totalEnvoyes += batch.length;
+        totalRecus += response.successCount || 0;
+
+        if (response.failureCount > 0 && Array.isArray(response.responses)) {
+          response.responses.forEach((reponse, index) => {
+            if (!reponse.success) {
+              const code = reponse.error && reponse.error.code;
+              if (
+                code === "messaging/invalid-registration-token" ||
+                code === "messaging/registration-token-not-registered"
+              ) {
+                tokensInvalides.push(batch[index]);
+              }
+            }
+          });
+        }
+      } catch (error) {
+        logger.error(
+          `Erreur lors de l'envoi d'un batch de notifications push : ${error.message}`,
+        );
+      }
+    }
+
+    if (tokensInvalides.length > 0) {
+      logger.warn(
+        `${tokensInvalides.length} token(s) FCM invalide(s) détecté(s) lors de l'envoi`,
+      );
+    }
+
+    return {
+      success: totalEnvoyes > 0,
+      message: "Notifications envoyées",
+      nb_envoyes: totalEnvoyes,
+      nb_recus: totalRecus,
+      nb_echecs: totalEnvoyes - totalRecus,
+    };
+  }
+
+  /**
+   * Envoie une notification push à un seul token FCM.
+   */
+  static async envoyerNotificationUnique(notificationData, token) {
+    const tokenNettoye = String(token || "").trim();
+    if (!tokenNettoye) {
+      return {
+        success: false,
+        message: "Aucun token fourni",
+      };
+    }
+
+    if (!this.estDisponible()) {
+      return {
+        success: false,
+        message: "Notifications push indisponibles (Firebase non configuré)",
+        desactive: true,
+      };
+    }
+
+    let messaging;
+    try {
+      messaging = getMessaging();
+    } catch (error) {
+      logger.error(
+        `Firebase indisponible pour l'envoi d'une notification push : ${error.message}`,
+      );
+      return {
+        success: false,
+        message: "Notifications push indisponibles",
+        error: error.message,
+      };
+    }
 
     try {
+      const payload = this.creerPayload(notificationData);
+      const messageId = await messaging.send({
+        ...payload,
+        token: tokenNettoye,
+      });
+      return {
+        success: true,
+        message: "Notification envoyée",
+        messageId,
+      };
+    } catch (error) {
+      logger.error(
+        `Erreur lors de l'envoi d'une notification push : ${error.message}`,
+      );
+      return {
+        success: false,
+        message: "Erreur lors de l'envoi",
+        error: error.message,
+      };
+    }
+  }
+
+  /**
+   * Notifie les abonnés historiques d'une pharmacie lors d'un changement de
+   * statut de garde. Sans Firebase configuré, aucune requête SQL n'est émise
+   * et la mise à jour de la pharmacie n'est jamais impactée.
+   */
+  static async notifierChangementGarde(codePharmacie, estDeGarde) {
+    if (!this.estDisponible()) {
+      return {
+        success: false,
+        message: "Notifications push désactivées (Firebase non configuré)",
+        desactive: true,
+      };
+    }
+
+    let connexion;
+    try {
       connexion = await dataBase.getConnection();
-
-      console.log(`🗑️ Nettoyage de ${tokens.length} token(s) invalide(s)`);
-
-      // Supprimer les tokens invalides
-      // Option 1 : Supprimer complètement
-      await connexion.query(
-        "DELETE FROM utilisateurs WHERE fcm_tokens IN (?)",
-        [tokens],
+      const [abonnes] = await connexion.query(
+        `SELECT u.fcm_tokens as token, p.nom_pharmacie
+         FROM utilisateurs u
+         INNER JOIN newsletter n ON n.code_utilisateur = u.code_utilisateur
+         INNER JOIN pharmacie p ON p.code_pharmacie = n.code_pharmacie
+         WHERE n.code_pharmacie = ?
+           AND n.id_statut = 1
+           AND u.fcm_tokens IS NOT NULL
+           AND u.fcm_tokens != ''`,
+        [codePharmacie],
       );
 
-      // Option 2 : Mettre à NULL (si vous voulez garder l'utilisateur)
-      // await connexion.query(
-      //   'UPDATE utilisateurs SET fcm_tokens = NULL WHERE fcm_tokens IN (?)',
-      //   [tokens]
-      // );
+      if (!Array.isArray(abonnes) || abonnes.length === 0) {
+        return {
+          success: false,
+          message: "Aucun abonné à notifier",
+          nb_envoyes: 0,
+        };
+      }
 
-      console.log("✅ Tokens invalides nettoyés");
+      const nomPharmacie = abonnes[0].nom_pharmacie;
+      const tokens = this.extraireTokens(abonnes.map((abonne) => abonne.token));
+      if (tokens.length === 0) {
+        return {
+          success: false,
+          message: "Aucun token valide à notifier",
+          nb_envoyes: 0,
+        };
+      }
+
+      return await this.envoyerNotificationMultiple(
+        {
+          titre: "Mise à jour statut de garde",
+          message: estDeGarde
+            ? `La pharmacie ${nomPharmacie} est actuellement de garde`
+            : `La pharmacie ${nomPharmacie} n'est plus de garde`,
+          type: "Information",
+          data: {
+            code_pharmacie: codePharmacie,
+            est_de_garde: estDeGarde ? "true" : "false",
+          },
+        },
+        tokens,
+      );
     } catch (error) {
-      console.error("❌ Erreur nettoyage tokens:", error);
+      logger.warn(
+        `Notification push non envoyée pour la pharmacie ${codePharmacie} : ${error.message}`,
+      );
+      return {
+        success: false,
+        message: "Notifications push indisponibles",
+        error: error.message,
+      };
     } finally {
-      if (connexion) {
+      if (connexion && typeof connexion.release === "function") {
         connexion.release();
       }
     }
   }
 
   /**
-   * Obtenir la couleur selon le type de notification
+   * Couleur Android de la notification selon son type.
    */
   static getCouleurParType(type) {
     switch (type) {
       case "annonce":
       case "promotion":
-        return "#FF9800"; // Orange
+        return "#FF9800";
       case "urgence":
-        return "#F44336"; // Rouge
+        return "#F44336";
       case "newsletter":
-        return "#9C27B0"; // Violet
+        return "#9C27B0";
       default:
-        return "#2196F3"; // Bleu
+        return "#2196F3";
     }
-  }
-
-  /**
-   * Envoyer une notification à des utilisateurs spécifiques par leurs codes
-   */
-  static async envoyerAuxUtilisateurs(notificationData, codesUtilisateurs) {
-    let connexion;
-
-    try {
-      connexion = await dataBase.getConnection();
-
-      // Récupérer les tokens FCM des utilisateurs
-      const [utilisateurs] = await connexion.query(
-        `SELECT fcm_tokens 
-         FROM utilisateurs 
-         WHERE code_utilisateur IN (?)
-           AND fcm_tokens IS NOT NULL
-           AND fcm_tokens != ''`,
-        [codesUtilisateurs],
-      );
-
-      // Extraire tous les tokens
-      const tokens = [];
-      for (const utilisateur of utilisateurs) {
-        if (utilisateur.fcm_tokens) {
-          // Gérer le cas où plusieurs tokens sont séparés par des virgules
-          const tokensArray = utilisateur.fcm_tokens
-            .split(",")
-            .map((t) => t.trim());
-          tokens.push(...tokensArray);
-        }
-      }
-
-      // Envoyer les notifications
-      return await this.envoyerNotificationMultiple(notificationData, tokens);
-    } catch (error) {
-      console.error("❌ Erreur envoyerAuxUtilisateurs:", error);
-      return {
-        success: false,
-        message: "Erreur lors de l'envoi",
-      };
-    } finally {
-      if (connexion) {
-        connexion.release();
-      }
-    }
-  }
-
-  /**
-   * Envoyer à tous les abonnés d'une pharmacie
-   */
-  static async envoyerAuxAbonnes(notificationData, codePharmacier) {
-    let connexion;
-
-    try {
-      connexion = await dataBase.getConnection();
-
-      // Récupérer les tokens des abonnés
-      const [abonnes] = await connexion.query(
-        `SELECT u.fcm_tokens
-         FROM utilisateurs u
-         INNER JOIN newsletter n ON n.code_utilisateur = u.code_utilisateur
-         WHERE n.code_pharmacie = ?
-           AND u.fcm_tokens IS NOT NULL
-           AND u.fcm_tokens != ''`,
-        [codePharmacier],
-      );
-
-      // Extraire les tokens
-      const tokens = [];
-      for (const abonne of abonnes) {
-        if (abonne.fcm_tokens) {
-          const tokensArray = abonne.fcm_tokens.split(",").map((t) => t.trim());
-          tokens.push(...tokensArray);
-        }
-      }
-
-      console.log(`📱 ${tokens.length} token(s) d'abonnés trouvé(s)`);
-
-      // Envoyer les notifications
-      return await this.envoyerNotificationMultiple(notificationData, tokens);
-    } catch (error) {
-      console.error("❌ Erreur envoyerAuxAbonnes:", error);
-      return {
-        success: false,
-        message: "Erreur lors de l'envoi",
-      };
-    } finally {
-      if (connexion) {
-        connexion.release();
-      }
-    }
-  }
-
-  /**
-   * Envoyer une notification de test
-   */
-  static async envoyerTest(token) {
-    const notificationData = {
-      titre: "Test Notification 🔔",
-      message: "Ceci est une notification de test depuis AssurAppCI",
-      type: "test",
-      data: {
-        test: "true",
-        timestamp: new Date().toISOString(),
-      },
-    };
-
-    return await this.envoyerNotificationUnique(notificationData, token);
   }
 }
 

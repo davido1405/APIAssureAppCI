@@ -13,7 +13,6 @@ class ImageManagement {
       process.env.NODE_ENV !== "production"
     ) {
       const urlMock = `https://mock.cloudinary.local/pharmacies/${fileName}`;
-      console.log("🧪 [MOCK_CLOUDINARY] Upload simulé (aucun appel réseau) ->", urlMock);
       return {
         secure_url: urlMock,
         public_id: `pharmacies/${fileName}`,
@@ -35,10 +34,8 @@ class ImageManagement {
         },
         (error, result) => {
           if (error) {
-            console.error("❌ Erreur upload Cloudinary:", error);
             reject(error);
           } else {
-            console.log("✅ Upload réussi:", result.secure_url);
             resolve(result);
           }
         },
@@ -53,10 +50,8 @@ class ImageManagement {
   static async deleteImage(publicId) {
     try {
       const result = await cloudinary.uploader.destroy(publicId);
-      console.log("Image supprimée:", result);
       return result;
     } catch (error) {
-      console.error("Erreur suppression:", error);
       throw error;
     }
   }

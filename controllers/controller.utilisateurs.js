@@ -1,32 +1,39 @@
 const express = require("express");
 const modelUtilisateur = require("../models/utilisateur");
-const { messaging } = require("firebase-admin");
+const modelJwt = require("../config/jwt_manager");
 const logger = require("../logger");
 
 class controllerUtilisateur {
   //Inscription utilisateur
   static async inscription(req, res) {
-    const {
-      nomUtilisateur,
-      prenomUtilisateur,
-      numeroUtilisateur,
-      codePinUtilisateur,
-      type_utilisateur,
-      assuranceUtilisateur,
-      ville_utilisateur,
-      adresseUtilisateur,
-    } = req.body;
-    const reponse = await modelUtilisateur.inscription(
-      nomUtilisateur,
-      prenomUtilisateur,
-      numeroUtilisateur,
-      codePinUtilisateur,
-      type_utilisateur,
-      assuranceUtilisateur,
-      ville_utilisateur,
-      adresseUtilisateur,
-    );
-    return res.json(reponse);
+    try {
+      const {
+        nomUtilisateur,
+        prenomUtilisateur,
+        numeroUtilisateur,
+        codePinUtilisateur,
+        type_utilisateur,
+        assuranceUtilisateur,
+        ville_utilisateur,
+        adresseUtilisateur,
+      } = req.body || {};
+      const reponse = await modelUtilisateur.inscription(
+        nomUtilisateur,
+        prenomUtilisateur,
+        numeroUtilisateur,
+        codePinUtilisateur,
+        type_utilisateur,
+        assuranceUtilisateur,
+        ville_utilisateur,
+        adresseUtilisateur,
+      );
+      return res.json(reponse);
+    } catch (error) {
+      logger.error(
+        `Erreur controller.utilisateurs => inscription erreur: ${error.message}`,
+      );
+      return res.status(500).json({ success: false, message: "Erreur serveur" });
+    }
   }
 
   //Connexion utilisateur
@@ -42,6 +49,46 @@ class controllerUtilisateur {
       logger.error(
         `Erreur controller.utilisateurs => connexion erreur: ${error.message}`,
       );
+      return res.status(500).json({
+        success: false,
+        message: "Erreur serveur",
+      });
+    }
+  }
+
+  //Déconnexion : révoque le refresh token fourni
+  static async deconnexion(req, res) {
+    try {
+      const corps = req.body || {};
+      let refreshToken = corps.refresh_token || corps.refreshToken || null;
+      if (!refreshToken && typeof req.headers.authorization === "string") {
+        const [schema, valeur] = req.headers.authorization.split(" ");
+        if (schema === "Bearer" && valeur) refreshToken = valeur;
+      }
+
+      if (refreshToken) {
+        try {
+          await modelJwt.revoquerRefreshToken(refreshToken);
+        } catch (error) {
+          // La révocation mémoire a déjà été appliquée ; on journalise
+          // l'échec de persistance sans faire échouer la déconnexion.
+          logger.error(
+            `Erreur controller.utilisateurs => deconnexion persistance erreur: ${error.message}`,
+          );
+        }
+      }
+      return res.status(200).json({
+        success: true,
+        message: "Déconnexion effectuée",
+      });
+    } catch (error) {
+      logger.error(
+        `Erreur controller.utilisateurs => deconnexion erreur: ${error.message}`,
+      );
+      return res.status(200).json({
+        success: true,
+        message: "Déconnexion effectuée",
+      });
     }
   }
 
@@ -92,14 +139,18 @@ class controllerUtilisateur {
   //Récupérer le profil utilisateur
   static async profilUtilisateur(req, res) {
     try {
-      const { code_utilisateur } = req.body;
+      const code_utilisateur =
+        (req.user && req.user.code_utilisateur) ||
+        req.body.code_utilisateur ||
+        req.body.codeUtilisateur;
       const reponse =
         await modelUtilisateur.profilUtilisateur(code_utilisateur);
       return res.json(reponse);
     } catch (error) {
       logger.error(
-        `Erreur controller.utilisateurs => prodilUtilisateur erreur: ${error.message}`,
+        `Erreur controller.utilisateurs => profilUtilisateur erreur: ${error.message}`,
       );
+      return res.status(500).json({ success: false, message: "Erreur serveur" });
     }
   }
 
@@ -113,13 +164,18 @@ class controllerUtilisateur {
       logger.error(
         `Erreur controller.utilisateurs => recoverPassword erreur: ${error.message}`,
       );
+      return res.status(500).json({ success: false, message: "Erreur serveur" });
     }
   }
 
   //Ajouter assurance utiliser
   static async ajouterAssurance(req, res) {
     try {
-      const { codeUtilisateur, nom_assurance } = req.body;
+      const codeUtilisateur =
+        (req.user && req.user.code_utilisateur) ||
+        req.body.codeUtilisateur ||
+        req.body.code_utilisateur;
+      const nom_assurance = req.body.nom_assurance;
       const reponse = await modelUtilisateur.ajouterAssurance(
         codeUtilisateur,
         nom_assurance,
@@ -133,16 +189,48 @@ class controllerUtilisateur {
     }
   }
 
-  //Envoyer localisation
+  //Envoyer localisation (coordonnées envoyées dans le corps de la requête)
   static async envoyerLocalisation(req, res) {
     try {
-      const [code_utilisateur, latitude, longitude] = req.path;
-      if (!(code_utilisateur || latitude || longitude)) {
+      const corps = req.body || {};
+      const code_utilisateur =
+        (req.user && req.user.code_utilisateur) ||
+        corps.code_utilisateur ||
+        corps.codeUtilisateur;
+      const latitudeBrute = corps.latitude;
+      const longitudeBrute = corps.longitude;
+      const latitudeFournie =
+        latitudeBrute !== undefined &&
+        latitudeBrute !== null &&
+        String(latitudeBrute).trim() !== "";
+      const longitudeFournie =
+        longitudeBrute !== undefined &&
+        longitudeBrute !== null &&
+        String(longitudeBrute).trim() !== "";
+
+      if (!code_utilisateur || !latitudeFournie || !longitudeFournie) {
         return res.status(400).json({
           success: false,
           message: "Veuillez vérifier tous les champs",
         });
       }
+
+      const latitude = Number(latitudeBrute);
+      const longitude = Number(longitudeBrute);
+      if (
+        !Number.isFinite(latitude) ||
+        !Number.isFinite(longitude) ||
+        latitude < -90 ||
+        latitude > 90 ||
+        longitude < -180 ||
+        longitude > 180
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Coordonnées invalides",
+        });
+      }
+
       const reponse = await modelUtilisateur.envoyerLocalisation(
         code_utilisateur,
         latitude,
@@ -154,41 +242,17 @@ class controllerUtilisateur {
       } else {
         return res.status(500).json({
           success: false,
-          message: "Erreur server",
+          message: "Erreur serveur",
         });
       }
     } catch (error) {
       logger.error(
         `Erreur controller.utilisateurs => envoyerLocalisation erreur: ${error.message}`,
       );
-    }
-  }
-
-  //Envoyer token
-  static async envoyerFCMToken(req, res) {
-    const { fcm_token, code_utilisateur } = req.body;
-
-    if (!(fcm_token && code_utilisateur)) {
-      return res.status(400).json({
+      return res.status(500).json({
         success: false,
-        message: "Paramètre manquant. Veuillez vérifier tous les champs",
+        message: "Erreur serveur",
       });
-    }
-    try {
-      const resultat = await modelUtilisateur.envoyerFCMToken(
-        code_utilisateur,
-        fcm_token,
-      );
-
-      if (resultat.success) {
-        return res.status(200).json(resultat);
-      } else {
-        return res.status(400).json(resultat);
-      }
-    } catch (error) {
-      logger.error(
-        `Erreur controller.utilisateurs => envoyerFCMToken erreur: ${error.message}`,
-      );
     }
   }
 }

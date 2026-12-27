@@ -1,10 +1,32 @@
+const crypto = require("crypto");
 const dataBase = require("../config/db_config.js");
 const logger = require("../logger.js");
 const jwt = require("../config/jwt_manager.js");
-const { log } = require("winston");
-const { messaging } = require("firebase-admin");
 const bcrypt = require("bcrypt");
+
+const MESSAGE_ECHEC_CONNEXION =
+  "Identifiants incorrects. Vérifiez votre numéro et votre code PIN.";
+
+function comparerEnTempsConstant(valeurA, valeurB) {
+  const a = Buffer.from(String(valeurA));
+  const b = Buffer.from(String(valeurB));
+  if (a.length !== b.length) {
+    // Comparaison factice pour limiter les fuites de longueur par timing.
+    crypto.timingSafeEqual(a, a);
+    return false;
+  }
+  return crypto.timingSafeEqual(a, b);
+}
+
 class utilisateur {
+  // Seuls ces rôles peuvent être choisis par un visiteur non authentifié.
+  // Tout rôle privilégié (Admin/Administrateur) est refusé à l'inscription.
+  static TYPES_INSCRIPTION_AUTORISES = [
+    "Assuré",
+    "Pharmacien",
+    "Gestionnaire de pharmacie",
+  ];
+
   static randomAlphaNum(length) {
     const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     let result = "";
@@ -36,6 +58,25 @@ class utilisateur {
     ville_utilisateur,
     adresseUtilisateur,
   ) {
+    const typeDemande = String(type_utilisateur || "").trim();
+    if (!utilisateur.TYPES_INSCRIPTION_AUTORISES.includes(typeDemande)) {
+      logger.warn(
+        `Tentative d'inscription avec un type non autorisé: ${typeDemande}`,
+      );
+      return {
+        success: false,
+        message: "Type d'utilisateur non autorisé",
+      };
+    }
+    type_utilisateur = typeDemande;
+    const pinTexte = String(codePinUtilisateur ?? "");
+    if (!/^\d{4,6}$/.test(pinTexte)) {
+      logger.warn("Tentative d'inscription avec un code PIN invalide");
+      return {
+        success: false,
+        message: "Le code PIN doit comporter entre 4 et 6 chiffres.",
+      };
+    }
     const connexion = await dataBase.getConnection();
     logger.info(`Inscription utilisateur...`);
     await connexion.beginTransaction();
@@ -49,7 +90,7 @@ class utilisateur {
       const existe = requ1[0][0];
       if (existe) {
         logger.info(
-          `Un compte existe déjà pour ce numéro. numéro: ${numeroUtilisateur}`,
+          `Un compte existe déjà pour ce numéro.`,
         );
         await connexion.rollback();
         return {
@@ -76,7 +117,7 @@ class utilisateur {
       }
 
       logger.debug(
-        `Récupération de l'id_assurance... assurance: ${assuranceUtilisateur}`,
+        `Récupération de l'id_assurance...`,
       );
       //Récupérer l'id_assurance
       const requ2 = await connexion.query(
@@ -104,7 +145,7 @@ class utilisateur {
           nomUtilisateur,
           prenomUtilisateur,
           numeroUtilisateur,
-          bcrypt.hashSync(codePinUtilisateur, 10),
+          bcrypt.hashSync(pinTexte, 10),
           type,
           idAssurance,
         ],
@@ -191,7 +232,6 @@ class utilisateur {
     } catch (error) {
       await connexion.rollback();
       logger.error(`Erreur lors de l'inscription => erreur: ${error.message}`);
-      console.error(error);
       return {
         success: false,
         message: "Inscription de l'utilisateur impossible",
@@ -211,22 +251,22 @@ class utilisateur {
       };
     }
 
+    const pinTexte = String(codePinUtilisateur);
     //Initialisation connexion BD
     const connexion = await dataBase.getConnection();
     try {
       const requete = await connexion.query(
-        "SELECT u.code_utilisateur,u.nom_utilisateur,u.prenom_utilisateur,u.numeros_utilisateur,u.password_hash,u.fcm_tokens,t.libelle_type_utilisateur,a.nom_assurance,ad.adresse_fournit,v.nom_ville as ville_utilisateur FROM utilisateurs as u INNER JOIN type_utilisateur as t ON t.id_type_utilisateur=u.id_type_utilisateur LEFT JOIN assurances as a ON a.id_assurance=u.id_assurance LEFT JOIN adresse_utilisateur as ad ON ad.id_adresse=u.id_adresse INNER JOIN villes as v ON v.id_ville=ad.id_ville WHERE numeros_utilisateur=?",
+        "SELECT u.code_utilisateur,u.nom_utilisateur,u.prenom_utilisateur,u.numeros_utilisateur,u.password_hash,t.libelle_type_utilisateur,a.nom_assurance,ad.adresse_fournit,v.nom_ville as ville_utilisateur FROM utilisateurs as u INNER JOIN type_utilisateur as t ON t.id_type_utilisateur=u.id_type_utilisateur LEFT JOIN assurances as a ON a.id_assurance=u.id_assurance LEFT JOIN adresse_utilisateur as ad ON ad.id_adresse=u.id_adresse INNER JOIN villes as v ON v.id_ville=ad.id_ville WHERE numeros_utilisateur=?",
         [numeroUtilisateur],
       );
       const utilisateur = requete[0][0];
       if (!utilisateur) {
         logger.info(
-          `Aucun utilisateur n'existe pour ce numéro: ${numeroUtilisateur}`,
+          `Aucun utilisateur n'existe pour ce numéro.`,
         );
         return {
           success: false,
-          message:
-            "Aucun compte n'existe pour ce numéro. Veuillez vous inscrire ! Merci",
+          message: MESSAGE_ECHEC_CONNEXION,
         };
       }
       let pinValide = false;
@@ -239,36 +279,39 @@ class utilisateur {
 
       if (estHashBcrypt) {
         // Comparaison bcrypt
-        pinValide = bcrypt.compareSync(
-          codePinUtilisateur,
-          utilisateur.password_hash,
-        );
+        pinValide = bcrypt.compareSync(pinTexte, utilisateur.password_hash);
       } else {
-        // Migration : comparaison en clair pour les anciens comptes
-        pinValide = utilisateur.password_hash === codePinUtilisateur;
+        // Ancien format en clair : accepté une seule fois, à condition que
+        // la migration vers bcrypt réussisse immédiatement (ci-dessous).
+        pinValide =
+          typeof utilisateur.password_hash === "string" &&
+          comparerEnTempsConstant(utilisateur.password_hash, pinTexte);
         if (pinValide) {
           doitMigrer = true;
         }
       }
 
       if (!pinValide) {
-        logger.info(
-          `Code pin erroné lors de la connexion => numéro: ${numeroUtilisateur}`,
-        );
+        logger.info("Échec de connexion : identifiants invalides");
         return {
           success: false,
-          message: "Veuillez vérifier votre mot de passe. Merci",
+          message: MESSAGE_ECHEC_CONNEXION,
         };
       }
 
-      // Migration : hacher le PIN en clair et mettre à jour en base
+      // Migration obligatoire : aucun compte ne doit continuer à se connecter
+      // avec un PIN stocké en clair. Si l'écriture échoue, la connexion est
+      // refusée avec le message générique.
       if (doitMigrer) {
         try {
-          const nouveauHash = bcrypt.hashSync(codePinUtilisateur, 10);
-          await connexion.query(
+          const nouveauHash = bcrypt.hashSync(pinTexte, 10);
+          const [resultatMigration] = await connexion.query(
             "UPDATE utilisateurs SET password_hash = ? WHERE code_utilisateur = ?",
             [nouveauHash, utilisateur.code_utilisateur],
           );
+          if (!resultatMigration || resultatMigration.affectedRows !== 1) {
+            throw new Error("mise à jour du hash non appliquée");
+          }
           logger.info(
             `PIN migré vers bcrypt pour l'utilisateur ${utilisateur.code_utilisateur}`,
           );
@@ -276,32 +319,36 @@ class utilisateur {
           logger.error(
             `Erreur lors de la migration du PIN bcrypt : ${errMigration.message}`,
           );
-          // On ne bloque pas la connexion si la migration échoue
+          return {
+            success: false,
+            message: MESSAGE_ECHEC_CONNEXION,
+          };
         }
       }
 
-      logger.info(`Génération du JWT... => utilisateur: ${numeroUtilisateur}`);
+      logger.info(`Génération du JWT... => utilisateur: ${utilisateur.code_utilisateur}`);
 
       let messageLog;
       //Juste pour les tests
+      const typeUtilisateur = utilisateur.libelle_type_utilisateur;
       const jwt_tokens = jwt.generateurJWT(
         utilisateur.code_utilisateur,
-        utilisateur.type_utilisateur,
+        typeUtilisateur,
         utilisateur.numeros_utilisateur,
       );
       const refresh_token = jwt.generateurRefreshToken(
         utilisateur.code_utilisateur,
-        utilisateur.type_utilisateur,
+        typeUtilisateur,
         utilisateur.numeros_utilisateur,
       );
 
       if (jwt_tokens && refresh_token) {
         logger.info(
-          `JWT généré avec succes pour utilisateur: ${numeroUtilisateur}`,
+          `JWT généré avec succes pour utilisateur: ${utilisateur.code_utilisateur}`,
         );
       } else {
         logger.info(
-          `Echec génération JWT pour utilisateur: ${numeroUtilisateur}`,
+          `Echec génération JWT pour utilisateur: ${utilisateur.code_utilisateur}`,
         );
         return {
           success: false,
@@ -309,9 +356,8 @@ class utilisateur {
         };
       }
 
-      logger.info(`Connexion reussi => utilisateur: ${numeroUtilisateur}`);
+      logger.info(`Connexion reussi => utilisateur: ${utilisateur.code_utilisateur}`);
 
-      connexion.release();
       return {
         success: true,
         message: "Utilisateur authentifié avec succès !",
@@ -331,9 +377,8 @@ class utilisateur {
       };
     } catch (error) {
       logger.error(
-        `Echec de connexion => uilisateur: ${numeroUtilisateur} erreur: ${error.message}`,
+        `Echec de connexion => utilisateur: ${numeroUtilisateur ? "[masqué]" : "[vide]"} erreur: ${error.message}`,
       );
-      connexion.release();
       return {
         success: false,
         message: "Une erreur s'est produite. Veuillez réessayer",
@@ -358,7 +403,7 @@ class utilisateur {
         `Récupération du profil... =>utilisateur: ${code_utilisateur}`,
       );
       const requete = await connexion.query(
-        "SELECT u.code_utilisateur,u.nom_utilisateur,u.prenom_utilisateur,u.numeros_utilisateur,u.fcm_tokens,t.libelle_type_utilisateur,a.nom_assurance,ad.adresse_fournit,v.nom_ville as ville_utilisateur FROM utilisateurs as u INNER JOIN type_utilisateur as t ON t.id_type_utilisateur=u.id_type_utilisateur LEFT JOIN assurances as a ON a.id_assurance=u.id_assurance LEFT JOIN adresse_utilisateur as ad ON ad.id_adresse=u.id_adresse LEFT JOIN villes as v ON v.id_ville=ad.id_ville WHERE u.code_utilisateur=?",
+        "SELECT u.code_utilisateur,u.nom_utilisateur,u.prenom_utilisateur,u.numeros_utilisateur,t.libelle_type_utilisateur,a.nom_assurance,ad.adresse_fournit,v.nom_ville as ville_utilisateur FROM utilisateurs as u INNER JOIN type_utilisateur as t ON t.id_type_utilisateur=u.id_type_utilisateur LEFT JOIN assurances as a ON a.id_assurance=u.id_assurance LEFT JOIN adresse_utilisateur as ad ON ad.id_adresse=u.id_adresse LEFT JOIN villes as v ON v.id_ville=ad.id_ville WHERE u.code_utilisateur=?",
         [code_utilisateur],
       );
       const utilisateur = requete[0][0];
@@ -406,8 +451,10 @@ class utilisateur {
       logger.error(
         `Erreur lors de la récupération du profil => utilisateur: ${code_utilisateur} erreur: ${error.message}`,
       );
-      connexion.release();
-      console.log(error);
+      return {
+        success: false,
+        message: "Impossible de récupérer le profil utilisateur",
+      };
     } finally {
       connexion.release();
     }
@@ -436,8 +483,18 @@ class utilisateur {
 
     let decoded;
     try {
-      decoded = jwt.verificateurRefreshToken(refreshToken);
+      decoded = await jwt.verificateurRefreshTokenPersistant(refreshToken);
     } catch (error) {
+      if (error && error.code === "REVOQUES_INDISPONIBLE") {
+        logger.error(
+          `Vérification des jetons révoqués impossible : ${error.message}`,
+        );
+        return {
+          success: false,
+          http_status: 503,
+          message: "Renouvellement impossible pour le moment. Veuillez réessayer.",
+        };
+      }
       logger.info(`Renouvellement refusé : ${error.message}`);
       return {
         success: false,
@@ -509,6 +566,12 @@ class utilisateur {
 
   //Ajouter une assurance à la liste des assurances possédée par l'utilisateur
   static async ajouterAssurance(codeUtilisateur, nomAssurance) {
+    if (!codeUtilisateur || !nomAssurance) {
+      return {
+        success: false,
+        message: "Veuillez vérifier tous les champs",
+      };
+    }
     const connexion = await dataBase.getConnection();
     logger.info(
       `Tentative d'ajout d'assurance... => utilisateur: ${codeUtilisateur} assurance: ${nomAssurance}`,
@@ -516,28 +579,28 @@ class utilisateur {
     try {
       await connexion.beginTransaction();
       const requete = await connexion.query(
-        "SELECT id_assurance FROM assurance WHERE nom_assurance=?",
+        "SELECT id_assurance FROM assurances WHERE nom_assurance=?",
         [nomAssurance],
       );
       let id_assurance = requete[0][0]?.id_assurance;
       if (!id_assurance) {
         logger.info("Assurance inconnue. Ajout au système...");
         const requete2 = await connexion.query(
-          "INSERT INTO assurance(nom_assurance)VALUES(?)",
+          "INSERT INTO assurances(nom_assurance)VALUES(?)",
           [nomAssurance],
         );
         logger.info(
           `Nouvelle assurance ajouté => nom_assurance: ${nomAssurance}`,
         );
-        id_assurance = requete2.insertId;
+        id_assurance = requete2[0].insertId;
       }
       //Enregistrement de l'assurance
-      const requete3 = await connexion.query(
+      await connexion.query(
         "INSERT INTO utilisateur_assurance(code_utilisateur,id_assurance) VALUES (?,?)",
         [codeUtilisateur, id_assurance],
       );
 
-      connexion.commit();
+      await connexion.commit();
 
       logger.info(
         `Assurance ajoutée à la liste des assurances de l'utilisateur avec succès.`,
@@ -553,7 +616,6 @@ class utilisateur {
       logger.error(
         `Erreur lors de l'ajout de l'assurance pour utilisateur: ${codeUtilisateur} erreur: ${error.message}`,
       );
-      console.log(error);
       return {
         success: false,
         message:
@@ -568,7 +630,7 @@ class utilisateur {
   static async envoyerLocalisation(code_utilisateur, latitude, longitude) {
     const connexion = await dataBase.getConnection();
     logger.info(
-      `Envoi de la localisation pour utilisateur: ${code_utilisateur} coordonnées:[latitude: ${latitude},longitude: ${longitude}]`,
+      `Envoi de la localisation pour utilisateur: ${code_utilisateur}`,
     );
     try {
       await connexion.beginTransaction();
@@ -585,6 +647,7 @@ class utilisateur {
         logger.info(
           `Aucun utilisateur trouvé => utilisateur: ${code_utilisateur}`,
         );
+        await connexion.rollback();
         return {
           success: false,
           message: "Aucun utilisateur trouvé. Veuillez vous inscrire",
@@ -594,12 +657,12 @@ class utilisateur {
         `Mise à jour de l'adresse utilisateur avec les nouvelles coordonnées...`,
       );
       //Mise à jour de la table adresseUtilisateur
-      const requete3 = await connexion.query(
-        "UPADTE adresse_utilisateur SET latitude=?,longitude=? WHERE code_utilisateur=?",
+      await connexion.query(
+        "UPDATE adresse_utilisateur SET latitude=?,longitude=? WHERE code_utilisateur=?",
         [latitude, longitude, utilisateur],
       );
 
-      connexion.commit();
+      await connexion.commit();
       logger.info(`Adresse utilisateur mise à jour avec succès!`);
       return {
         success: true,
@@ -611,65 +674,9 @@ class utilisateur {
       logger.error(
         `Erreur lors de l'envoie des coordonnées utilisateur. Erreur: ${error.message}`,
       );
-      console.log(error);
       return {
         success: false,
         message: "Impossible d'envoyer la position de l'utilisateur",
-      };
-    } finally {
-      connexion.release();
-    }
-  }
-
-  //Envoyer FCM token
-  static async envoyerFCMToken(code_utilisateur, fcm_tokens) {
-    const connexion = await dataBase.getConnection();
-
-    logger.info(
-      `Tentantive d'envoi FCM Token... utilisateur: ${code_utilisateur}`,
-    );
-    try {
-      //Vérifier l'existance de l'utilisateur
-
-      logger.debug(
-        `Vérification existance utilisateur... => utilisateur: ${code_utilisateur}`,
-      );
-      const verif1 = await connexion.query(
-        "SELECT code_utilisateur FROM utilisateurs WHERE code_utilisateur=?",
-        [code_utilisateur],
-      );
-
-      if (verif1[0].length == 0) {
-        logger.warn(
-          `Aucun utilisateur trouvé utilisateur: ${code_utilisateur}`,
-        );
-        return {
-          success: false,
-          message: "Aucun utilisateur trouvé. Veuillez vous inscrire",
-        };
-      }
-
-      logger.info("Enregristement du FCM Token...");
-      //Metter à jour le FCM token
-      const majToken = await connexion.query(
-        "UPDATE utilisateurs set fcm_tokens=? WHERE code_utilisateur=?",
-        [fcm_tokens, code_utilisateur],
-      );
-
-      if (majToken) {
-        logger.info("FCM Token enregistré avec succès!");
-        return {
-          success: true,
-          message: "FCM Tokens mis à jour avec succès !",
-        };
-      }
-    } catch (error) {
-      logger.error(
-        `Erreur lors de l'envoie du FCM Token. Erreur: ${error.message}`,
-      );
-      return {
-        success: false,
-        message: "Une erreur s'est produite",
       };
     } finally {
       connexion.release();

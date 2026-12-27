@@ -2,24 +2,11 @@ const express = require("express");
 const controllerPharmacie = require("../controllers/controller.pharmacie");
 const upload = require("../middleware/upload");
 const routes = express.Router();
-const { verifierAccesFonctionnalite } = require("../middleware/verifierAcces");
 const { verifierJWT, verifierIdentite, verifierProprietairePharmacie } = require("../middleware/auth");
 const { gestErrUpload } = require("../middleware/erreurs");
 const logger = require("../logger");
 
-// Route protégée - Statistiques avancées (Premium uniquement)
-routes.get(
-  "/statistiques/avancees/:code_pharmacie",
-  // Propriété vérifiée AVANT le contrôle d'abonnement : sinon une requête
-  // visant la pharmacie d'un autre gérant pourrait consommer son quota.
-  verifierProprietairePharmacie(null, "code_pharmacie"),
-  verifierAccesFonctionnalite("STATS_AVANCEES"),
-  (req, res) => {
-    return controllerPharmacie.statistiquesAvancees(req, res);
-  },
-);
 
-//Récupérer le profil de la pharmacie
 /**
  * POST /api/pharmacie/profilpharmacie
  * @summary Récupérer le profil de la pharmacie
@@ -70,8 +57,8 @@ routes.post(
  * @property {string} horaires_samedi - Les horaires d'ouverture de la pharmacie le samedi (défaut « Fermée ») - application/x-www-form-urlencoded
  * @property {string} horaires_dimanche - Les horaires d'ouverture de la pharmacie le dimanche (défaut « Fermée ») - application/x-www-form-urlencoded
  * @property {string} email_pharmacie - Email de la pharmacie à enregistrer (facultatif) - application/x-www-form-urlencoded
- * @property {number} latitudePharmacie - Latitude de la position de la pharmacie (facultatif, 0 par défaut) - application/x-www-form-urlencoded
- * @property {number} longitudePharmacie - Longitude de la position de la pharmacie (facultatif, 0 par défaut) - application/x-www-form-urlencoded
+ * @property {number} latitudePharmacie.required - Latitude de la position de la pharmacie en Côte d'Ivoire (obligatoire, refusée si vide, 0,0, hors zone ou inversée) - application/x-www-form-urlencoded
+ * @property {number} longitudePharmacie.required - Longitude de la position de la pharmacie en Côte d'Ivoire (obligatoire, refusée si vide, 0,0, hors zone ou inversée) - application/x-www-form-urlencoded
  * @property {string} ville_pharmacie.required - La ville où la pharmacie exerce - application/x-www-form-urlencoded
  * @property {string} adresse_fournit.required - Adresse fournie par la pharmacie - application/x-www-form-urlencoded
  * @property {string} liste_assurance_accepte - Liste des assurances acceptées (JSON array, facultatif) - application/x-www-form-urlencoded - eg: ["NSIA", "AXA"]
@@ -90,6 +77,7 @@ routes.post(
   "/ajouterPharmacie",
   upload.single("photo"),
   upload.verifierContenuImage,
+  verifierIdentite("code_gerant"),
   (req, res) => {
     return controllerPharmacie.ajouterPharmacie(req, res);
   },
@@ -105,8 +93,8 @@ routes.post(
  * @property {string} horaires_samedi - Les horaires d'ouverture de la pharmacie le samedi - application/x-www-form-urlencoded
  * @property {string} horaires_dimanche - Les horaires d'ouverture de la pharmacie le dimanche - application/x-www-form-urlencoded
  * @property {string} email_pharmacie - Email de la pharmacie à enregistrer - application/x-www-form-urlencoded
- * @property {number} latitudePharmacie - Latitude de la position de la pharmacie - application/x-www-form-urlencoded
- * @property {number} longitudePharmacie - Longitude de la position de la pharmacie - application/x-www-form-urlencoded
+ * @property {number} latitudePharmacie - Latitude de la position de la pharmacie en Côte d'Ivoire (optionnelle à la modification ; exige longitudePharmacie et refusée si 0,0, hors zone ou inversée) - application/x-www-form-urlencoded
+ * @property {number} longitudePharmacie - Longitude de la position de la pharmacie en Côte d'Ivoire (optionnelle à la modification ; exige latitudePharmacie et refusée si 0,0, hors zone ou inversée) - application/x-www-form-urlencoded
  * @property {string} ville_pharmacie - La ville où la pharmacie exerce - application/x-www-form-urlencoded
  * @property {string} adresse_fournit - Adresse fournie par la pharmacie - application/x-www-form-urlencoded
  * @property {string} liste_assurance_accepte - Liste des assurances acceptées (JSON array) - application/x-www-form-urlencoded - eg: ["NSIA", "AXA"]
@@ -167,19 +155,6 @@ routes.put(
  */
 routes.get("/rechercher", (req, res) => {
   return controllerPharmacie.rechercherPharmacie(req, res);
-});
-
-/**
- * GET /api/pharmacie/statistiques
- * @summary Récupérer toutes les statistiques de la pharmacie
- * @tags Pharmacie
- * @param {string} code_pharmacie.path.required - Le code de la pharmacie dont on veut récupérer les statistiques
- * @return {object} 200 - Statistiques récupérées avec succès
- * @return {object} 400 - Donnée introuvable pour cette pharmacie
- * @return {object} 500 - Erreur server
- */
-routes.get("/statistiques", (req, res) => {
-  return controllerPharmacie.recupererStatistiques(req, res);
 });
 
 //toute les pharmacies

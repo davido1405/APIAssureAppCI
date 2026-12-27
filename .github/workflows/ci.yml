@@ -1,0 +1,194 @@
+name: CI API
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests (Node 26)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NODE_ENV: test
+      AUTH_STRICT_MODE: "true"
+      JWT_KEY: ci-test-only-jwt-key
+      JWT_REFRESH_KEY: ci-test-only-refresh-key
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Installer Node.js 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+
+      - name: Installer les dépendances depuis npm-shrinkwrap.json
+        run: npm ci --no-audit --no-fund
+
+      - name: Lancer les tests
+        run: npm test -- --runInBand
+
+  migration:
+    name: Migration MySQL (idempotence et ancien schéma)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_ROOT_HOST: "%"
+          MYSQL_DATABASE: apiassureappci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    env:
+      NODE_ENV: test
+      MYSQLHOST: 127.0.0.1
+      MYSQLPORT: "3306"
+      MYSQLUSER: root
+      MYSQL_PASSWORD: root
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: apiassureappci
+      # Service MySQL jetable en local dans le runner ; la production reste
+      # toujours en TLS vérifié (NODE_ENV=production force le TLS).
+      MYSQL_SSL: "false"
+      JWT_KEY: ci-test-only-jwt-key
+      JWT_REFRESH_KEY: ci-test-only-refresh-key
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Installer Node.js 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+
+      - name: Installer les dépendances depuis npm-shrinkwrap.json
+        run: npm ci --no-audit --no-fund
+
+      - name: Charger database/schema.sql
+        run: |
+          node - <<'NODE'
+          const fs = require("fs");
+          const mysql = require("mysql2/promise");
+
+          (async () => {
+            const connexion = await mysql.createConnection({
+              host: process.env.MYSQLHOST,
+              port: Number(process.env.MYSQLPORT),
+              user: process.env.MYSQLUSER,
+              password: process.env.MYSQL_PASSWORD,
+              database: process.env.MYSQL_DATABASE,
+              multipleStatements: true,
+            });
+            try {
+              await connexion.query(
+                fs.readFileSync("database/schema.sql", "utf8"),
+              );
+              console.log("Schéma actuel chargé.");
+            } finally {
+              await connexion.end();
+            }
+          })().catch((erreur) => {
+            console.error("Échec du chargement du schéma :", erreur.message);
+            process.exit(1);
+          });
+          NODE
+
+      - name: Lancer npm run db:migrer deux fois (idempotence)
+        run: |
+          set -euo pipefail
+          npm run db:migrer | tee /tmp/migration-actuelle-1.log
+          grep -q "la base est déjà à jour" /tmp/migration-actuelle-1.log
+          npm run db:migrer | tee /tmp/migration-actuelle-2.log
+          grep -q "la base est déjà à jour" /tmp/migration-actuelle-2.log
+
+      - name: Simuler l'ancien schéma (sans jetons_revoques)
+        run: |
+          node - <<'NODE'
+          const mysql = require("mysql2/promise");
+
+          (async () => {
+            const connexion = await mysql.createConnection({
+              host: process.env.MYSQLHOST,
+              port: Number(process.env.MYSQLPORT),
+              user: process.env.MYSQLUSER,
+              password: process.env.MYSQL_PASSWORD,
+              database: process.env.MYSQL_DATABASE,
+            });
+            try {
+              await connexion.query("SET FOREIGN_KEY_CHECKS = 0");
+              await connexion.query("DROP TABLE IF EXISTS jetons_revoques");
+              await connexion.query("SET FOREIGN_KEY_CHECKS = 1");
+              console.log("Ancien schéma simulé.");
+            } finally {
+              await connexion.end();
+            }
+          })().catch((erreur) => {
+            console.error("Échec de la simulation :", erreur.message);
+            process.exit(1);
+          });
+          NODE
+
+      - name: Migrer l'ancien schéma deux fois
+        run: |
+          set -euo pipefail
+          npm run db:migrer | tee /tmp/migration-ancienne-1.log
+          grep -q "des éléments ont été ajoutés" /tmp/migration-ancienne-1.log
+          npm run db:migrer | tee /tmp/migration-ancienne-2.log
+          grep -q "la base est déjà à jour" /tmp/migration-ancienne-2.log
+
+      - name: Vérifier les éléments migrés
+        run: |
+          node - <<'NODE'
+          const mysql = require("mysql2/promise");
+
+          (async () => {
+            const connexion = await mysql.createConnection({
+              host: process.env.MYSQLHOST,
+              port: Number(process.env.MYSQLPORT),
+              user: process.env.MYSQLUSER,
+              password: process.env.MYSQL_PASSWORD,
+              database: process.env.MYSQL_DATABASE,
+            });
+            try {
+              const [tables] = await connexion.query(
+                "SELECT table_name AS nom FROM information_schema.tables " +
+                  "WHERE table_schema = DATABASE() " +
+                  "AND table_name IN ('jetons_revoques')",
+              );
+              const [colonnesJetons] = await connexion.query(
+                "SELECT column_name AS nom FROM information_schema.columns " +
+                  "WHERE table_schema = DATABASE() " +
+                  "AND table_name = 'jetons_revoques' " +
+                  "AND column_name IN ('empreinte', 'jti', 'expiration', 'date_revocation')",
+              );
+              const tablesMigrees = tables.map((ligne) => ligne.nom).sort();
+              if (tablesMigrees.length !== 1 || colonnesJetons.length !== 4) {
+                console.error("?l?ments migr?s manquants :", {
+                  tables: tablesMigrees,
+                  colonnesJetons: colonnesJetons.map((ligne) => ligne.nom),
+                });
+                process.exit(1);
+              }
+              console.log("Migration v?rifi?e :", {
+                tables: tablesMigrees,
+                jetons_revoques: true,
+              });
+            } finally {
+              await connexion.end();
+            }
+          })().catch((erreur) => {
+            console.error("Échec de la vérification :", erreur.message);
+            process.exit(1);
+          });
+          NODE
