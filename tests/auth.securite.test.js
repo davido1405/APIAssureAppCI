@@ -2,16 +2,10 @@ const request = require("supertest");
 const express = require("express");
 
 jest.mock("../models/utilisateur", () => ({
-  envoyerFCMToken: jest.fn(),
   profilUtilisateur: jest.fn(),
   ajouterAssurance: jest.fn(),
   envoyerLocalisation: jest.fn(),
   rafraichirSession: jest.fn(),
-}));
-jest.mock("../models/newsLetters", () => ({
-  ListerAbonnementNewsletter: jest.fn(),
-  sabonner: jest.fn(),
-  supprimerabonnement: jest.fn(),
 }));
 jest.mock("../models/pharmacie", () => ({
   ajouterPharmacie: jest.fn(),
@@ -38,10 +32,8 @@ jest.mock("../logger", () => ({
 }));
 
 const routesUtilisateur = require("../routes/routes.utilisateur");
-const routesNewsLetters = require("../routes/routes.newsLetters");
 const routesPharmacie = require("../routes/routes.pharmacie");
 const modelUtilisateur = require("../models/utilisateur");
-const modelNewsLetters = require("../models/newsLetters");
 const dataBase = require("../config/db_config.js");
 const {
   verifierJWT,
@@ -66,7 +58,6 @@ function appAvecUtilisateur(codeUtilisateur) {
     next();
   });
   app.use("/api/utilisateur", routesUtilisateur);
-  app.use("/api/newsLetters", routesNewsLetters);
   app.use("/api/pharmacie", routesPharmacie);
   return app;
 }
@@ -74,69 +65,47 @@ function appAvecUtilisateur(codeUtilisateur) {
 describe("Sécurité des contrôles d'identité", () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it("refuse un alias codeUtilisateur visant un autre utilisateur sur envoyerFCMT", async () => {
+  it("refuse un alias codeUtilisateur visant un autre utilisateur sur ajouterAssurance", async () => {
     const app = appAvecUtilisateur("USER-1");
     const res = await request(app)
-      .put("/api/utilisateur/envoyerFCMT")
-      .send({ codeUtilisateur: "VICTIME", fcm_token: "token-attaquant" });
+      .post("/api/utilisateur/ajouterAssurance")
+      .send({ codeUtilisateur: "VICTIME", nom_assurance: "NSIA" });
 
     expect(res.status).toBe(403);
-    expect(modelUtilisateur.envoyerFCMToken).not.toHaveBeenCalled();
+    expect(modelUtilisateur.ajouterAssurance).not.toHaveBeenCalled();
   });
 
-  it("refuse code_utilisateur visant un autre utilisateur sur envoyerFCMT", async () => {
+  it("accepte l'utilisateur authentifié sur ajouterAssurance", async () => {
+    modelUtilisateur.ajouterAssurance.mockResolvedValue({ success: true });
     const app = appAvecUtilisateur("USER-1");
     const res = await request(app)
-      .put("/api/utilisateur/envoyerFCMT")
-      .send({ code_utilisateur: "VICTIME", fcm_token: "token-attaquant" });
-
-    expect(res.status).toBe(403);
-    expect(modelUtilisateur.envoyerFCMToken).not.toHaveBeenCalled();
-  });
-
-  it("accepte l'utilisateur authentifié sur envoyerFCMT", async () => {
-    modelUtilisateur.envoyerFCMToken.mockResolvedValue({ success: true });
-    const app = appAvecUtilisateur("USER-1");
-    const res = await request(app)
-      .put("/api/utilisateur/envoyerFCMT")
-      .send({ codeUtilisateur: "USER-1", fcm_token: "mon-token" });
+      .post("/api/utilisateur/ajouterAssurance")
+      .send({ codeUtilisateur: "USER-1", nom_assurance: "NSIA" });
 
     expect(res.status).toBe(200);
-    expect(modelUtilisateur.envoyerFCMToken).toHaveBeenCalledWith(
+    expect(modelUtilisateur.ajouterAssurance).toHaveBeenCalledWith(
       "USER-1",
-      "mon-token",
+      "NSIA",
     );
   });
 
   it("refuse un identifiant absent quand un utilisateur est authentifié", async () => {
     const app = appAvecUtilisateur("USER-1");
     const res = await request(app)
-      .put("/api/utilisateur/envoyerFCMT")
-      .send({ fcm_token: "mon-token" });
+      .post("/api/utilisateur/ajouterAssurance")
+      .send({ nom_assurance: "NSIA" });
 
     expect(res.status).toBe(400);
-    expect(modelUtilisateur.envoyerFCMToken).not.toHaveBeenCalled();
+    expect(modelUtilisateur.ajouterAssurance).not.toHaveBeenCalled();
   });
 
-  it("refuse l'alias code_utilisateur d'un autre utilisateur sur newsLetters", async () => {
-    const app = appAvecUtilisateur("USER-1");
-    const res = await request(app)
-      .post("/api/newsLetters/sabonner")
-      .send({ codePharmacie: "PHARM-1", code_utilisateur: "VICTIME" });
-
-    expect(res.status).toBe(403);
-    expect(modelNewsLetters.sabonner).not.toHaveBeenCalled();
-  });
-
-  it("accepte l'utilisateur authentifié sur newsLetters", async () => {
-    modelNewsLetters.sabonner.mockResolvedValue({ success: true });
+  it("la route newsLetters retirée n'est plus montée", async () => {
     const app = appAvecUtilisateur("USER-1");
     const res = await request(app)
       .post("/api/newsLetters/sabonner")
       .send({ codePharmacie: "PHARM-1", codeUtilisateur: "USER-1" });
 
-    expect(res.status).toBe(200);
-    expect(modelNewsLetters.sabonner).toHaveBeenCalledWith("PHARM-1", "USER-1");
+    expect(res.status).toBe(404);
   });
 
   it("refuse une localisation envoyée pour un autre utilisateur", async () => {
@@ -170,15 +139,16 @@ describe("Sécurité des contrôles d'identité", () => {
   it("refuse des alias contradictoires", async () => {
     const app = appAvecUtilisateur("USER-1");
     const res = await request(app)
-      .put("/api/utilisateur/envoyerFCMT")
+      .put("/api/utilisateur/envoyerLocalisation")
       .send({
         code_utilisateur: "USER-1",
         codeUtilisateur: "VICTIME",
-        fcm_token: "x",
+        latitude: 5.3,
+        longitude: -4,
       });
 
     expect(res.status).toBe(403);
-    expect(modelUtilisateur.envoyerFCMToken).not.toHaveBeenCalled();
+    expect(modelUtilisateur.envoyerLocalisation).not.toHaveBeenCalled();
   });
 
   it("refuse de créer une pharmacie pour un autre code_gerant", async () => {

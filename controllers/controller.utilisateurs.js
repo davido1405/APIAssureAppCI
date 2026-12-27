@@ -6,27 +6,34 @@ const logger = require("../logger");
 class controllerUtilisateur {
   //Inscription utilisateur
   static async inscription(req, res) {
-    const {
-      nomUtilisateur,
-      prenomUtilisateur,
-      numeroUtilisateur,
-      codePinUtilisateur,
-      type_utilisateur,
-      assuranceUtilisateur,
-      ville_utilisateur,
-      adresseUtilisateur,
-    } = req.body;
-    const reponse = await modelUtilisateur.inscription(
-      nomUtilisateur,
-      prenomUtilisateur,
-      numeroUtilisateur,
-      codePinUtilisateur,
-      type_utilisateur,
-      assuranceUtilisateur,
-      ville_utilisateur,
-      adresseUtilisateur,
-    );
-    return res.json(reponse);
+    try {
+      const {
+        nomUtilisateur,
+        prenomUtilisateur,
+        numeroUtilisateur,
+        codePinUtilisateur,
+        type_utilisateur,
+        assuranceUtilisateur,
+        ville_utilisateur,
+        adresseUtilisateur,
+      } = req.body || {};
+      const reponse = await modelUtilisateur.inscription(
+        nomUtilisateur,
+        prenomUtilisateur,
+        numeroUtilisateur,
+        codePinUtilisateur,
+        type_utilisateur,
+        assuranceUtilisateur,
+        ville_utilisateur,
+        adresseUtilisateur,
+      );
+      return res.json(reponse);
+    } catch (error) {
+      logger.error(
+        `Erreur controller.utilisateurs => inscription erreur: ${error.message}`,
+      );
+      return res.status(500).json({ success: false, message: "Erreur serveur" });
+    }
   }
 
   //Connexion utilisateur
@@ -141,8 +148,9 @@ class controllerUtilisateur {
       return res.json(reponse);
     } catch (error) {
       logger.error(
-        `Erreur controller.utilisateurs => prodilUtilisateur erreur: ${error.message}`,
+        `Erreur controller.utilisateurs => profilUtilisateur erreur: ${error.message}`,
       );
+      return res.status(500).json({ success: false, message: "Erreur serveur" });
     }
   }
 
@@ -156,6 +164,7 @@ class controllerUtilisateur {
       logger.error(
         `Erreur controller.utilisateurs => recoverPassword erreur: ${error.message}`,
       );
+      return res.status(500).json({ success: false, message: "Erreur serveur" });
     }
   }
 
@@ -239,43 +248,6 @@ class controllerUtilisateur {
     } catch (error) {
       logger.error(
         `Erreur controller.utilisateurs => envoyerLocalisation erreur: ${error.message}`,
-      );
-      return res.status(500).json({
-        success: false,
-        message: "Erreur serveur",
-      });
-    }
-  }
-
-  //Envoyer le token FCM de l'utilisateur mobile
-  static async envoyerFCMToken(req, res) {
-    const fcm_token =
-      req.body.fcm_token || req.body.fcm_tokens || req.body.fcmToken;
-    const code_utilisateur =
-      (req.user && req.user.code_utilisateur) ||
-      req.body.code_utilisateur ||
-      req.body.codeUtilisateur;
-
-    if (!(fcm_token && code_utilisateur)) {
-      return res.status(400).json({
-        success: false,
-        message: "Paramètre manquant. Veuillez vérifier tous les champs",
-      });
-    }
-
-    try {
-      const resultat = await modelUtilisateur.envoyerFCMToken(
-        code_utilisateur,
-        fcm_token,
-      );
-
-      if (resultat.success) {
-        return res.status(200).json(resultat);
-      }
-      return res.status(400).json(resultat);
-    } catch (error) {
-      logger.error(
-        `Erreur controller.utilisateurs => envoyerFCMToken erreur: ${error.message}`,
       );
       return res.status(500).json({
         success: false,

@@ -358,7 +358,6 @@ class utilisateur {
 
       logger.info(`Connexion reussi => utilisateur: ${utilisateur.code_utilisateur}`);
 
-      connexion.release();
       return {
         success: true,
         message: "Utilisateur authentifié avec succès !",
@@ -380,7 +379,6 @@ class utilisateur {
       logger.error(
         `Echec de connexion => utilisateur: ${numeroUtilisateur ? "[masqué]" : "[vide]"} erreur: ${error.message}`,
       );
-      connexion.release();
       return {
         success: false,
         message: "Une erreur s'est produite. Veuillez réessayer",
@@ -453,7 +451,10 @@ class utilisateur {
       logger.error(
         `Erreur lors de la récupération du profil => utilisateur: ${code_utilisateur} erreur: ${error.message}`,
       );
-      connexion.release();
+      return {
+        success: false,
+        message: "Impossible de récupérer le profil utilisateur",
+      };
     } finally {
       connexion.release();
     }
@@ -565,6 +566,12 @@ class utilisateur {
 
   //Ajouter une assurance à la liste des assurances possédée par l'utilisateur
   static async ajouterAssurance(codeUtilisateur, nomAssurance) {
+    if (!codeUtilisateur || !nomAssurance) {
+      return {
+        success: false,
+        message: "Veuillez vérifier tous les champs",
+      };
+    }
     const connexion = await dataBase.getConnection();
     logger.info(
       `Tentative d'ajout d'assurance... => utilisateur: ${codeUtilisateur} assurance: ${nomAssurance}`,
@@ -572,28 +579,28 @@ class utilisateur {
     try {
       await connexion.beginTransaction();
       const requete = await connexion.query(
-        "SELECT id_assurance FROM assurance WHERE nom_assurance=?",
+        "SELECT id_assurance FROM assurances WHERE nom_assurance=?",
         [nomAssurance],
       );
       let id_assurance = requete[0][0]?.id_assurance;
       if (!id_assurance) {
         logger.info("Assurance inconnue. Ajout au système...");
         const requete2 = await connexion.query(
-          "INSERT INTO assurance(nom_assurance)VALUES(?)",
+          "INSERT INTO assurances(nom_assurance)VALUES(?)",
           [nomAssurance],
         );
         logger.info(
           `Nouvelle assurance ajouté => nom_assurance: ${nomAssurance}`,
         );
-        id_assurance = requete2.insertId;
+        id_assurance = requete2[0].insertId;
       }
       //Enregistrement de l'assurance
-      const requete3 = await connexion.query(
+      await connexion.query(
         "INSERT INTO utilisateur_assurance(code_utilisateur,id_assurance) VALUES (?,?)",
         [codeUtilisateur, id_assurance],
       );
 
-      connexion.commit();
+      await connexion.commit();
 
       logger.info(
         `Assurance ajoutée à la liste des assurances de l'utilisateur avec succès.`,
@@ -673,65 +680,6 @@ class utilisateur {
       };
     } finally {
       connexion.release();
-    }
-  }
-
-  //Envoyer le token FCM de l'utilisateur mobile
-  static async envoyerFCMToken(code_utilisateur, fcm_tokens) {
-    if (!code_utilisateur || !fcm_tokens) {
-      return {
-        success: false,
-        message: "Paramètre manquant. Veuillez vérifier tous les champs",
-      };
-    }
-
-    let connexion;
-    logger.info(
-      `Tentative d'envoi FCM Token... utilisateur: ${code_utilisateur}`,
-    );
-    try {
-      connexion = await dataBase.getConnection();
-      logger.debug(
-        `Vérification existence utilisateur... => utilisateur: ${code_utilisateur}`,
-      );
-      const [utilisateurs] = await connexion.query(
-        "SELECT code_utilisateur FROM utilisateurs WHERE code_utilisateur=?",
-        [code_utilisateur],
-      );
-
-      if (!utilisateurs || utilisateurs.length === 0) {
-        logger.warn(
-          `Aucun utilisateur trouvé utilisateur: ${code_utilisateur}`,
-        );
-        return {
-          success: false,
-          message: "Aucun utilisateur trouvé. Veuillez vous inscrire",
-        };
-      }
-
-      logger.info("Enregistrement du FCM Token...");
-      await connexion.query(
-        "UPDATE utilisateurs SET fcm_tokens=? WHERE code_utilisateur=?",
-        [fcm_tokens, code_utilisateur],
-      );
-
-      logger.info("FCM Token enregistré avec succès!");
-      return {
-        success: true,
-        message: "FCM Tokens mis à jour avec succès !",
-      };
-    } catch (error) {
-      logger.error(
-        `Erreur lors de l'envoi du FCM Token. Erreur: ${error.message}`,
-      );
-      return {
-        success: false,
-        message: "Une erreur s'est produite",
-      };
-    } finally {
-      if (connexion) {
-        connexion.release();
-      }
     }
   }
 }

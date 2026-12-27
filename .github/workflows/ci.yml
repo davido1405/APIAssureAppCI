@@ -112,7 +112,7 @@ jobs:
           npm run db:migrer | tee /tmp/migration-actuelle-2.log
           grep -q "la base est déjà à jour" /tmp/migration-actuelle-2.log
 
-      - name: Simuler l'ancien schéma (sans newsletter, fcm_tokens ni jetons_revoques)
+      - name: Simuler l'ancien schéma (sans jetons_revoques)
         run: |
           node - <<'NODE'
           const mysql = require("mysql2/promise");
@@ -127,11 +127,7 @@ jobs:
             });
             try {
               await connexion.query("SET FOREIGN_KEY_CHECKS = 0");
-              await connexion.query("DROP TABLE IF EXISTS newsletter");
               await connexion.query("DROP TABLE IF EXISTS jetons_revoques");
-              await connexion.query(
-                "ALTER TABLE utilisateurs DROP COLUMN fcm_tokens",
-              );
               await connexion.query("SET FOREIGN_KEY_CHECKS = 1");
               console.log("Ancien schéma simulé.");
             } finally {
@@ -168,12 +164,7 @@ jobs:
               const [tables] = await connexion.query(
                 "SELECT table_name AS nom FROM information_schema.tables " +
                   "WHERE table_schema = DATABASE() " +
-                  "AND table_name IN ('newsletter', 'jetons_revoques')",
-              );
-              const [colonnesFcm] = await connexion.query(
-                "SELECT column_name AS nom FROM information_schema.columns " +
-                  "WHERE table_schema = DATABASE() " +
-                  "AND table_name = 'utilisateurs' AND column_name = 'fcm_tokens'",
+                  "AND table_name IN ('jetons_revoques')",
               );
               const [colonnesJetons] = await connexion.query(
                 "SELECT column_name AS nom FROM information_schema.columns " +
@@ -182,21 +173,15 @@ jobs:
                   "AND column_name IN ('empreinte', 'jti', 'expiration', 'date_revocation')",
               );
               const tablesMigrees = tables.map((ligne) => ligne.nom).sort();
-              if (
-                tablesMigrees.length !== 2 ||
-                colonnesFcm.length !== 1 ||
-                colonnesJetons.length !== 4
-              ) {
-                console.error("Éléments migrés manquants :", {
+              if (tablesMigrees.length !== 1 || colonnesJetons.length !== 4) {
+                console.error("?l?ments migr?s manquants :", {
                   tables: tablesMigrees,
-                  colonnesFcm: colonnesFcm.map((ligne) => ligne.nom),
                   colonnesJetons: colonnesJetons.map((ligne) => ligne.nom),
                 });
                 process.exit(1);
               }
-              console.log("Migration vérifiée :", {
+              console.log("Migration v?rifi?e :", {
                 tables: tablesMigrees,
-                fcm_tokens: true,
                 jetons_revoques: true,
               });
             } finally {

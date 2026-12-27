@@ -21,20 +21,31 @@ const { creerLimiteursConnexion } = require("./middleware/rateLimitConnexion");
 
 const app = express();
 
-// Configuration du proxy de confiance (nombre de proxys devant l'API, ex. 1
-// derrière Railway/Nginx). Sans cela, req.ip serait l'IP du proxy et le
-// rate-limit ne distinguerait plus les clients. Une valeur vide désactive
-// explicitement le réglage (comportement Express par défaut).
-if (process.env.TRUST_PROXY) {
-  const valeur = process.env.TRUST_PROXY.trim();
+// Configuration du proxy de confiance. Derrière Railway/Nginx (1 proxy),
+// req.ip doit être l'IP réelle du client pour que le rate-limit soit efficace.
+// En production, 1 proxy est retenu par défaut ; TRUST_PROXY permet de
+// surcharger (nombre de sauts, "false" pour désactiver, ou motif Express).
+// Hors production, aucun proxy n'est retenu sauf TRUST_PROXY explicite.
+function configurerTrustProxy() {
+  const valeurBrute = process.env.TRUST_PROXY;
+  if (valeurBrute === undefined || String(valeurBrute).trim() === "") {
+    if (process.env.NODE_ENV === "production") {
+      app.set("trust proxy", 1);
+    }
+    return;
+  }
+  const valeur = String(valeurBrute).trim();
   if (/^\d+$/.test(valeur)) {
     app.set("trust proxy", Number(valeur));
-  } else if (valeur.toLowerCase() === "true" || valeur.toLowerCase() === "false") {
-    app.set("trust proxy", valeur.toLowerCase() === "true");
+  } else if (valeur.toLowerCase() === "true") {
+    app.set("trust proxy", 1);
+  } else if (valeur.toLowerCase() === "false") {
+    app.set("trust proxy", false);
   } else {
     app.set("trust proxy", valeur);
   }
 }
+configurerTrustProxy();
 
 // Documentation Swagger : exposée UNIQUEMENT hors production.
 // En production, /docs et /api-docs ne sont pas enregistrés du tout -> 404.
@@ -56,29 +67,128 @@ const options = {
 
 expressJsdocSwagger(app)(options);
 
-app.use(helmet());
+// En-têtes de sécurité : CSP stricte (API JSON), HSTS, anti-sniffing, etc.
+// Hors production, la CSP autorise uniquement les ressources locales/inline
+// nécessaires à Swagger UI ; en production elle reste strictement fermée.
+const directivesCsp = exposeSwagger
+  ? {
+      defaultSrc: ["'self'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'none'"],
+      scriptSrc: ["'self'", "'unsafe-inline'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", "data:"],
+    }
+  : {
+      defaultSrc: ["'none'"],
+      baseUri: ["'none'"],
+      formAction: ["'none'"],
+      frameAncestors: ["'none'"],
+    };
+app.use(
+  helmet({
+    contentSecurityPolicy: { directives: directivesCsp },
+    hsts: {
+      maxAge: 15552000,
+      includeSubDomains: true,
+      preload: false,
+    },
+  }),
+);
+
+// CORS : liste blanche stricte, jamais de joker "*".
+function parserOriginesAutorisees(valeur) {
+  const brut = String(valeur || "")
+    .split(",")
+    .map((origine) => origine.trim())
+    .filter(Boolean);
+  const valides = [];
+  for (const origine of brut) {
+    if (origine.includes("*")) {
+      console.warn("CORS : origine avec joker ignorée");
+      continue;
+    }
+    try {
+      const url = new URL(origine);
+      if (
+        (url.protocol === "https:" || url.protocol === "http:") &&
+        url.origin === origine.replace(/\/$/, "")
+      ) {
+        valides.push(url.origin);
+      }
+    } catch (error) {
+      console.warn("CORS : origine invalide ignorée");
+    }
+  }
+  return Array.from(new Set(valides));
+}
+
+const originesConfigurees = parserOriginesAutorisees(
+  process.env.CORS_ALLOWED_ORIGINS,
+);
+const originesDevParDefaut = [
+  "http://localhost:8080",
+  "http://127.0.0.1:8080",
+  "http://localhost:8081",
+  "http://127.0.0.1:8081",
+  "http://localhost:3000",
+  "http://localhost:5173",
+];
+const originesAutorisees =
+  process.env.NODE_ENV === "production"
+    ? originesConfigurees
+    : originesConfigurees.length > 0
+      ? originesConfigurees
+      : originesDevParDefaut;
+
+if (process.env.NODE_ENV === "production" && originesAutorisees.length === 0) {
+  logger.warn(
+    "CORS_ALLOWED_ORIGINS absent ou invalide en production : aucun navigateur tiers ne sera autorisé",
+  );
+}
 
 const corsOptions = {
   allowedHeaders: ["Authorization", "Content-Type"],
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-  // Autoriser toutes les origines en développement (front PHP sur 8080, etc.)
-  origin: process.env.NODE_ENV !== 'production' ? true : (process.env.CORS_ALLOWED_ORIGINS ? process.env.CORS_ALLOWED_ORIGINS.split(",").map((o) => o.trim()).filter(Boolean) : false),
+  origin: (origin, callback) => {
+    // Requêtes sans en-tête Origin (clients mobiles, serveur à serveur, curl).
+    if (!origin) return callback(null, true);
+    return callback(null, originesAutorisees.includes(origin));
+  },
 };
 app.use(cors(corsOptions));
 
 app.use(bodyParser.json());
 
+// Limiteur global : 100 requêtes / 15 min / IP. /health est exempté pour ne
+// pas perturber la supervision Betterstack Uptime. En développement, les IP
+// locales sont exemptées pour ne pas gêner les tests de sécurité locaux.
 app.use(
   rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 100,
-    /* Exemption IP locale UNIQUEMENT pour les tests de sécurité en
-       développement. En production, le limiteur global s'applique à toutes
-       les IP, y compris localhost/proxy. */
+    limit: 100,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+      success: false,
+      message:
+        "Trop de requêtes. Veuillez réessayer dans quelques minutes.",
+    },
     skip: (req) => {
+      if (req.path === "/health") return true;
       if (process.env.NODE_ENV === "production") return false;
-      const ip = req.ip || req.connection?.remoteAddress || req.socket?.remoteAddress || '';
-      return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1' || ip === 'localhost';
+      const ip =
+        req.ip ||
+        req.connection?.remoteAddress ||
+        req.socket?.remoteAddress ||
+        "";
+      return (
+        ip === "127.0.0.1" ||
+        ip === "::1" ||
+        ip === "::ffff:127.0.0.1" ||
+        ip === "localhost"
+      );
     },
   }),
 );
@@ -128,16 +238,20 @@ app.use("/api", (req, res, next) => {
   return verifierJWT(req, res, next);
 });
 
-// --- Rate-limit DÉDIÉ à l'authentification (anti brute-force) ---
-// Limiteurs spécifiques montés uniquement sur POST /api/utilisateur/connexion.
-// Ils sont distincts du limiteur global (100 req / 15 min / IP) qui, lui, est
-// exempté pour les IP locales dans le cadre des tests de sécurité.
-// Le suivi se fait par identité (numéro normalisé, 10 tentatives / 15 min) et
-// par IP avec un plafond large (100 / 15 min) pour ne pas bloquer plusieurs
-// utilisateurs derrière une même IP mobile partagée.
-// ATTENTION : on ne peut PAS utiliser skipSuccessfulRequests, car l'API de
-// connexion répond HTTP 200 même lorsque les identifiants sont invalides
-// (l'échec est signalé dans le corps JSON, pas par le code HTTP).
+// --- Rate-limit DÉDIÉ aux routes d'authentification et d'écriture sensibles ---
+function creerLimiteurDedie(limit, message) {
+  return rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message },
+  });
+}
+
+// Connexion : limiteurs par identité (10 / 15 min) et par IP (100 / 15 min).
+// L'API répond HTTP 200 même en cas d'identifiants invalides : on ne peut pas
+// utiliser skipSuccessfulRequests pour ne compter que les échecs.
 const { limiteurConnexionIP, limiteurConnexionIdentite } =
   creerLimiteursConnexion();
 app.post(
@@ -146,22 +260,56 @@ app.post(
   limiteurConnexionIdentite,
 );
 
+const limiteurInscription = creerLimiteurDedie(
+  20,
+  "Trop de tentatives d'inscription. Veuillez réessayer dans quelques minutes.",
+);
+app.post("/api/utilisateur/inscription", limiteurInscription);
+
+const limiteurRecoverPassword = creerLimiteurDedie(
+  10,
+  "Trop de demandes de récupération. Veuillez réessayer dans quelques minutes.",
+);
+app.post("/api/utilisateur/recoverPassword", limiteurRecoverPassword);
+
+const limiteurDeconnexion = creerLimiteurDedie(
+  120,
+  "Trop de demandes de déconnexion. Veuillez réessayer dans quelques minutes.",
+);
+app.post("/api/utilisateur/deconnexion", limiteurDeconnexion);
+
 // Limiteur dédié au renouvellement de session. Le refresh token n'est pas
 // devinable (JWT signé) : ce plafond protège surtout la base de données d'un
 // client qui boucle. 120 renouvellements / 15 min / IP laisse largement la
 // place à plusieurs postes derrière une même connexion.
-const limiteurRefresh = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 120,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message:
-      "Trop de demandes de renouvellement. Veuillez réessayer dans quelques minutes.",
-  },
-});
+const limiteurRefresh = creerLimiteurDedie(
+  120,
+  "Trop de demandes de renouvellement. Veuillez réessayer dans quelques minutes.",
+);
 app.post("/api/utilisateur/refresh", limiteurRefresh);
+
+// Écritures utilisateur et pharmacie : plafond dédié pour limiter les abus
+// (création/modification de fiches, uploads, changement de garde).
+const limiteurEcriturePharmacie = creerLimiteurDedie(
+  60,
+  "Trop de modifications de pharmacie. Veuillez réessayer dans quelques minutes.",
+);
+app.use("/api/pharmacie", (req, res, next) => {
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
+    return limiteurEcriturePharmacie(req, res, next);
+  }
+  return next();
+});
+
+const limiteurEcritureUtilisateur = creerLimiteurDedie(
+  60,
+  "Trop de demandes. Veuillez réessayer dans quelques minutes.",
+);
+app.post("/api/utilisateur/ajouterAssurance", limiteurEcritureUtilisateur);
+app.put(
+  ["/api/utilisateur/envoyerLocalisation", "/api/utilisateur/enovyerLocalisation"],
+  limiteurEcritureUtilisateur,
+);
 
 // Route de santé pour le monitor
 app.get("/health", (req, res) => {
@@ -183,8 +331,11 @@ app.use("/api", routes);
 // HTTP, quel que soit NODE_ENV (voir middleware/erreurs.js).
 app.use(gestionnaireErreurs);
 
-app.listen(process.env.PORT || 4000, "0.0.0.0", () => {
-  console.log("Server lancé sur: http://localhost:4000");
-  console.log("Documentation sur: http://localhost:4000/docs");
-  logger.info(`Serveur démaré à ${new Date().toISOString()}`);
+const port = process.env.PORT || 4000;
+app.listen(port, "0.0.0.0", () => {
+  console.log(`Server lancé sur le port ${port}`);
+  if (exposeSwagger) {
+    console.log(`Documentation sur: http://localhost:${port}/docs`);
+  }
+  logger.info(`Serveur démarré à ${new Date().toISOString()}`);
 });

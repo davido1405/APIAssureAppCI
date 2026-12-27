@@ -6,14 +6,11 @@ const mysql = require("mysql2/promise");
 const {
   construireConfigSsl,
   executerMigration,
-  SQL_CREATE_NEWSLETTER,
   SQL_CREATE_JETONS_REVOQUES,
 } = require("../database/migrer");
 
 function fabriquerConnexion({
   utilisateursExiste = true,
-  newsletterExiste = false,
-  fcmTokensExiste = false,
   jetonsRevoquesExiste = false,
 } = {}) {
   const appels = [];
@@ -26,15 +23,9 @@ function fabriquerConnexion({
         if (table === "utilisateurs") {
           return [utilisateursExiste ? [{ 1: 1 }] : []];
         }
-        if (table === "newsletter") {
-          return [newsletterExiste ? [{ 1: 1 }] : []];
-        }
         if (table === "jetons_revoques") {
           return [jetonsRevoquesExiste ? [{ 1: 1 }] : []];
         }
-      }
-      if (/information_schema\.columns/i.test(texte)) {
-        return [fcmTokensExiste ? [{ 1: 1 }] : []];
       }
       return [{ affectedRows: 1 }];
     }),
@@ -51,51 +42,36 @@ describe("Migration idempotente de la base", () => {
     expect(mysql.createConnection).not.toHaveBeenCalled();
   });
 
-  it("crée newsletter, fcm_tokens et jetons_revoques s'ils sont absents", async () => {
+  it("crée jetons_revoques s'il est absent et ne recrée pas newsletter/fcm_tokens", async () => {
     const { connexion, appels } = fabriquerConnexion();
     const journal = jest.fn();
 
     const resultat = await executerMigration(connexion, { journal });
 
     expect(resultat).toEqual({
-      newsletterCreee: true,
-      fcmTokensAjoutee: true,
       jetonsRevoquesCreee: true,
     });
     const normalise = (sql) => String(sql).replace(/\s+/g, " ").trim();
-    expect(
-      appels.some((a) => a.sql === normalise(SQL_CREATE_NEWSLETTER)),
-    ).toBe(true);
-    expect(
-      appels.some((a) =>
-        /^ALTER TABLE utilisateurs ADD COLUMN fcm_tokens TEXT NULL AFTER id_adresse$/i.test(
-          a.sql,
-        ),
-      ),
-    ).toBe(true);
     expect(appels.some((a) => a.sql === normalise(SQL_CREATE_JETONS_REVOQUES))).toBe(
       true,
     );
-    expect(journal).toHaveBeenCalledTimes(3);
+    expect(appels.some((a) => /newsletter|fcm_tokens/i.test(a.sql))).toBe(false);
+    expect(journal).toHaveBeenCalledTimes(1);
   });
 
-  it("est idempotente quand tout est déjà présent", async () => {
+  it("est idempotente quand jetons_revoques est déjà présent", async () => {
     const { connexion, appels } = fabriquerConnexion({
-      newsletterExiste: true,
-      fcmTokensExiste: true,
       jetonsRevoquesExiste: true,
     });
 
     const resultat = await executerMigration(connexion);
 
     expect(resultat).toEqual({
-      newsletterCreee: false,
-      fcmTokensAjoutee: false,
       jetonsRevoquesCreee: false,
     });
-    expect(
-      appels.some((a) => /^(CREATE|ALTER)\b/i.test(a.sql)),
-    ).toBe(false);
+    expect(appels.some((a) => /^(CREATE|ALTER|DROP|DELETE)\b/i.test(a.sql))).toBe(
+      false,
+    );
     expect(
       appels.every((a) => /^SELECT 1 FROM information_schema/i.test(a.sql)),
     ).toBe(true);

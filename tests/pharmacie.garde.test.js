@@ -6,19 +6,15 @@ jest.mock("../logger.js", () => ({
   http: jest.fn(),
   warn: jest.fn(),
 }));
-jest.mock("../services/NotificationService.js", () => ({
-  envoyerNotificationMultiple: jest.fn(),
-}));
 jest.mock("../utils/calculdistances.js", () => ({
   degreesToRadians: jest.fn(),
   distance: jest.fn(),
 }));
 
 const dataBase = require("../config/db_config.js");
-const NotificationService = require("../services/NotificationService.js");
 const Pharmacie = require("../models/pharmacie");
 
-function fabriquerConnexion({ affectedRows = 1, abonnes = [] } = {}) {
+function fabriquerConnexion({ affectedRows = 1 } = {}) {
   const appels = [];
   const connexion = {
     release: jest.fn(),
@@ -27,101 +23,42 @@ function fabriquerConnexion({ affectedRows = 1, abonnes = [] } = {}) {
       appels.push({ sql: texte, params });
 
       if (/^UPDATE pharmacie/i.test(texte)) return [{ affectedRows }];
-      if (/FROM utilisateurs u/i.test(texte) && /newsletter/i.test(texte)) {
-        return [abonnes];
-      }
       return [[], []];
     }),
   };
   return { connexion, appels };
 }
 
-describe("modèle pharmacie - notifications push au changement de garde", () => {
+describe("modèle pharmacie - changement de garde", () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it("notifie les abonnés mobiles quand la pharmacie passe de garde", async () => {
-    const { connexion, appels } = fabriquerConnexion({
-      abonnes: [
-        { token: "token-1, token-2", nom_pharmacie: "Pharmacie Test" },
-        { token: "token-2, token-3", nom_pharmacie: "Pharmacie Test" },
-      ],
-    });
+  it("met à jour le statut de garde et libère la connexion", async () => {
+    const { connexion, appels } = fabriquerConnexion();
     dataBase.getConnection.mockResolvedValue(connexion);
-    NotificationService.envoyerNotificationMultiple.mockResolvedValue({
-      success: true,
-      nb_envoyes: 4,
-      nb_recus: 4,
-    });
 
     const reponse = await Pharmacie.mettreAJourStatutGarde("PHARM-1", true);
 
     expect(reponse.success).toBe(true);
     expect(reponse.est_de_garde).toBe(true);
-
-    const requeteAbonnes = appels.find(
-      (a) => /FROM utilisateurs u/i.test(a.sql) && /newsletter/i.test(a.sql),
-    );
-    expect(requeteAbonnes).toBeDefined();
-    expect(requeteAbonnes.sql).toMatch(/n\.id_statut = 1/i);
-    expect(requeteAbonnes.sql).toMatch(/u\.fcm_tokens IS NOT NULL/i);
-    expect(requeteAbonnes.params).toEqual(["PHARM-1"]);
-
-    expect(NotificationService.envoyerNotificationMultiple).toHaveBeenCalledWith(
-      expect.objectContaining({
-        titre: "Mise à jour statut de garde",
-        message: "La pharmacie Pharmacie Test est actuellement de garde",
-        type: "Information",
-        data: { code_pharmacie: "PHARM-1", est_de_garde: "true" },
-      }),
-      ["token-1", "token-2", "token-3"],
-    );
-    expect(connexion.release).toHaveBeenCalled();
+    const requete = appels.find((a) => /^UPDATE pharmacie/i.test(a.sql));
+    expect(requete).toBeDefined();
+    expect(requete.params).toContain("PHARM-1");
+    expect(connexion.release).toHaveBeenCalledTimes(1);
+    // Plus aucune requête newsletter / FCM ne doit être émise.
+    expect(appels.some((a) => /newsletter|fcm_tokens/i.test(a.sql))).toBe(false);
   });
 
-  it("adapte le message quand la pharmacie n'est plus de garde", async () => {
-    const { connexion } = fabriquerConnexion({
-      abonnes: [{ token: "token-1", nom_pharmacie: "Pharmacie Test" }],
-    });
+  it("positionne est_de_garde à 0 quand la pharmacie n'est plus de garde", async () => {
+    const { connexion, appels } = fabriquerConnexion();
     dataBase.getConnection.mockResolvedValue(connexion);
-    NotificationService.envoyerNotificationMultiple.mockResolvedValue({
-      success: true,
-    });
 
     const reponse = await Pharmacie.mettreAJourStatutGarde("PHARM-1", false);
 
     expect(reponse.success).toBe(true);
-    expect(
-      NotificationService.envoyerNotificationMultiple.mock.calls[0][0].message,
-    ).toBe("La pharmacie Pharmacie Test n'est plus de garde");
-    expect(
-      NotificationService.envoyerNotificationMultiple.mock.calls[0][0].data
-        .est_de_garde,
-    ).toBe("false");
-  });
-
-  it("ne notifie personne s'il n'y a aucun abonné", async () => {
-    const { connexion } = fabriquerConnexion({ abonnes: [] });
-    dataBase.getConnection.mockResolvedValue(connexion);
-
-    const reponse = await Pharmacie.mettreAJourStatutGarde("PHARM-1", true);
-
-    expect(reponse.success).toBe(true);
-    expect(NotificationService.envoyerNotificationMultiple).not.toHaveBeenCalled();
-  });
-
-  it("réussit la mise à jour même si l'envoi push échoue", async () => {
-    const { connexion } = fabriquerConnexion({
-      abonnes: [{ token: "token-1", nom_pharmacie: "Pharmacie Test" }],
-    });
-    dataBase.getConnection.mockResolvedValue(connexion);
-    NotificationService.envoyerNotificationMultiple.mockRejectedValue(
-      new Error("Firebase indisponible"),
-    );
-
-    const reponse = await Pharmacie.mettreAJourStatutGarde("PHARM-1", true);
-
-    expect(reponse.success).toBe(true);
-    expect(connexion.release).toHaveBeenCalled();
+    expect(reponse.est_de_garde).toBe(false);
+    const requete = appels.find((a) => /^UPDATE pharmacie/i.test(a.sql));
+    expect(requete.params[0]).toBe(false);
+    expect(connexion.release).toHaveBeenCalledTimes(1);
   });
 
   it("retourne une erreur si la pharmacie est introuvable", async () => {
@@ -132,7 +69,17 @@ describe("modèle pharmacie - notifications push au changement de garde", () => 
 
     expect(reponse.success).toBe(false);
     expect(reponse.message).toBe("Pharmacie introuvable");
-    expect(NotificationService.envoyerNotificationMultiple).not.toHaveBeenCalled();
-    expect(connexion.release).toHaveBeenCalled();
+    expect(connexion.release).toHaveBeenCalledTimes(1);
+  });
+
+  it("retourne une erreur et libère la connexion si la requête échoue", async () => {
+    const { connexion } = fabriquerConnexion();
+    connexion.query.mockRejectedValue(new Error("panne SQL"));
+    dataBase.getConnection.mockResolvedValue(connexion);
+
+    const reponse = await Pharmacie.mettreAJourStatutGarde("PHARM-1", true);
+
+    expect(reponse.success).toBe(false);
+    expect(connexion.release).toHaveBeenCalledTimes(1);
   });
 });

@@ -23,7 +23,18 @@ if (sslDemande) {
   }
 }
 
-const connexion = mysql.createPool({
+// Pool adapté aux hébergements gratuits (limite de connexions souvent basse) :
+// 5 connexions par défaut, plafonné à 20, surchargeable via MYSQL_CONNECTION_LIMIT.
+const limiteBrute = Number.parseInt(process.env.MYSQL_CONNECTION_LIMIT, 10);
+const connectionLimit = Number.isInteger(limiteBrute)
+  ? Math.min(Math.max(limiteBrute, 1), 20)
+  : 5;
+
+const timeoutBrut = Number.parseInt(process.env.MYSQL_CONNECT_TIMEOUT, 10);
+const connectTimeout =
+  Number.isInteger(timeoutBrut) && timeoutBrut >= 1000 ? timeoutBrut : 10000;
+
+const poolBrut = mysql.createPool({
   host: process.env.MYSQLHOST,
   user: process.env.MYSQLUSER,
   // MYSQL_PASSWORD (utilisateur dédié) prioritaire ; repli sur l'ancien nom
@@ -34,12 +45,16 @@ const connexion = mysql.createPool({
 
   dateStrings: true,
   timezone: "+00:00",
+  charset: "utf8mb4",
 
-  connectionLimit: 10, // Nombre max de connexions
-  waitForConnections: true, // Attendre si pool plein
-  queueLimit: 0, // Pas de limite de queue
-  enableKeepAlive: true, // Garder connexions actives
-  keepAliveInitialDelay: 0,
+  connectionLimit,
+  maxIdle: connectionLimit,
+  idleTimeout: 60000,
+  waitForConnections: true,
+  queueLimit: 0,
+  connectTimeout,
+  enableKeepAlive: true,
+  keepAliveInitialDelay: 10000,
 
   ssl: sslConfig,
 
@@ -48,14 +63,38 @@ const connexion = mysql.createPool({
   multipleStatements: false,
 });
 
-// Tester la connexion au démarrage
-connexion.getConnection((err, connection) => {
-  if (err) {
-    console.error("Erreur connexion MySQL :", err.message);
-  } else {
-    console.log("MySQL connecté avec succès");
-    connection.release();
-  }
-});
+// Une connexion inactive peut être coupée par l'hébergeur : on journalise
+// l'erreur sans laisser le processus planter, le pool recréera une connexion.
+if (typeof poolBrut.on === "function") {
+  poolBrut.on("connection", (connexion) => {
+    if (typeof connexion.on === "function") {
+      connexion.on("error", (erreur) => {
+        console.error(
+          `Erreur connexion MySQL (${erreur.code || "inconnue"}) : ${erreur.message}`,
+        );
+      });
+    }
+  });
 
-module.exports = connexion.promise();
+  poolBrut.on("error", (erreur) => {
+    console.error(
+      `Erreur pool MySQL (${erreur.code || "inconnue"}) : ${erreur.message}`,
+    );
+  });
+}
+
+// Tester la connexion au démarrage sans faire planter le processus.
+if (typeof poolBrut.getConnection === "function") {
+  poolBrut.getConnection((err, connection) => {
+    if (err) {
+      console.error("Erreur connexion MySQL :", err.message);
+    } else {
+      console.log("MySQL connecté avec succès");
+      if (connection && typeof connection.release === "function") {
+        connection.release();
+      }
+    }
+  });
+}
+
+module.exports = poolBrut.promise();

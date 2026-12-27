@@ -5,35 +5,47 @@ retour arrière. **Aucun déploiement automatique n'est configuré** : le workfl
 `.github/workflows/ci.yml` vérifie uniquement les tests et la migration sur un
 MySQL jetable. Le déploiement reste une action manuelle après validation de la CI.
 
+URL de production finale :
+
+- API : `https://apiassureappci-production-7708.up.railway.app/api`
+- Santé / supervision : `https://apiassureappci-production-7708.up.railway.app/health`
+
 ## 1. Variables d'environnement
 
 Noms uniquement — aucune valeur ne doit être versionnée ni écrite dans les logs.
 
 - Application : `NODE_ENV`, `PORT`, `DOMAIN_NAME`
 - Authentification : `JWT_KEY`, `JWT_REFRESH_KEY`, `AUTH_STRICT_MODE`
-- CORS : `CORS_ALLOWED_ORIGINS`
+- CORS : `CORS_ALLOWED_ORIGINS` (liste blanche stricte, jamais de `*`)
 - MySQL : `MYSQLHOST`, `MYSQLPORT`, `MYSQLUSER`, `MYSQL_PASSWORD`,
-  `MYSQL_DATABASE`, `MYSQL_SSL`, `MYSQL_SSL_CA`
+  `MYSQL_DATABASE`, `MYSQL_SSL`, `MYSQL_SSL_CA`, `MYSQL_CONNECTION_LIMIT`,
+  `MYSQL_CONNECT_TIMEOUT`
   - `MYSQL_ROOT_PASSWORD` n'est accepté que comme repli de compatibilité si
     `MYSQL_PASSWORD` est absent ; ne pas l'utiliser pour l'application.
 - Proxy : `TRUST_PROXY`
 - Cloudinary : `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`,
-  `CLOUDINARY_API_SECRET`, `MOCK_CLOUDINARY`
-- Firebase : `FIREBASE_SERVICE_ACCOUNT` (ou fichier local ignoré
-  `serviceAccountKey.json`, jamais commité)
+  `CLOUDINARY_API_SECRET`, `MOCK_CLOUDINARY` (mock local uniquement)
 - Journaux : `LOG_LEVEL`, `LOGTAIL_TOKEN`
+- PWA (côté front) : `APP_ENV=prod`, hôte public HTTPS pour la redirection
+  obligatoire et le cache-busting.
 
 Points d'attention :
 
-- En production, `NODE_ENV=production` impose l'authentification stricte et le
-  TLS MySQL vérifié (`rejectUnauthorized: true`, TLS ≥ 1.2), même si
-  `MYSQL_SSL=false` ou `AUTH_STRICT_MODE=false` sont définis.
+- En production, `NODE_ENV=production` impose l'authentification stricte, le
+  TLS MySQL vérifié (`rejectUnauthorized: true`, TLS ≥ 1.2), Helmet avec
+  CSP/HSTS et `trust proxy = 1` par défaut (surchargeable via `TRUST_PROXY`).
+- `NODE_ENV=production` masque les piles d'appels et détails internes ; Swagger
+  (`/docs`, `/api-docs`) n'est pas exposé et répond `404`.
 - Fournir `MYSQL_SSL_CA` si le certificat MySQL est émis par une autorité privée ;
   un chemin illisible ou un certificat non reconnu empêche le démarrage.
+- Le pool MySQL utilise 5 connexions par défaut (plafonné à 20 via
+  `MYSQL_CONNECTION_LIMIT`) pour rester compatible avec les offres gratuites.
 - `TRUST_PROXY` ne doit être défini que derrière un proxy de confiance
   (Railway/Nginx) ; ne pas le définir en local.
-- `FIREBASE_SERVICE_ACCOUNT` et les secrets Cloudinary doivent être stockés dans
-  le gestionnaire de secrets de l'hébergeur, pas dans le dépôt.
+- Les secrets Cloudinary et `LOGTAIL_TOKEN` doivent être stockés dans le
+  gestionnaire de secrets de l'hébergeur, pas dans le dépôt.
+- Firebase/FCM, les newsletters et les abonnements mobiles ont été retirés :
+  aucune variable Firebase n'est nécessaire.
 
 ## 2. Préproduction
 
@@ -80,38 +92,47 @@ Avant toute migration en production :
    npm run db:migrer
    ```
 
-   La migration est idempotente et additive : elle crée `newsletter`,
-   `utilisateurs.fcm_tokens` et `jetons_revoques` uniquement s'ils manquent.
+   La migration est idempotente et additive : elle crée uniquement la table
+   `jetons_revoques` si elle manque. Elle ne supprime pas et ne recrée pas les
+   tables/colonnes historiques `newsletter` et `utilisateurs.fcm_tokens`
+   (inutilisées depuis le retrait des abonnements et des notifications push).
    La relancer une seconde fois doit afficher « la base est déjà à jour ».
    En cas d'échec, ne pas démarrer la nouvelle version et corriger l'accès
    MySQL/TLS/CA avant de recommencer.
 3. **Déployer l'API** sur le service cible (Railway ou autre) avec les variables
-   de production. L'ancienne version reste compatible avec le schéma additive
-   pendant la migration ; ne pas lancer `db:reconstruire`.
+   de production. Ne pas lancer `db:reconstruire`.
 4. **Déployer la PWA** séparément si son lot est concerné, après l'API.
 5. Effectuer les vérifications post-déploiement ci-dessous.
 
 ## 5. Vérifications après déploiement
 
-- `GET /health` répond `200` avec `status: "ok"` et `cloudinaryMock: false`.
+- `GET https://apiassureappci-production-7708.up.railway.app/health` répond `200`
+  avec `status: "ok"` et `cloudinaryMock: false`.
 - En production, `GET /docs` et `GET /api-docs` répondent `404`.
 - Une requête préflight/`OPTIONS` depuis le domaine PWA autorisé renvoie les
-  en-têtes CORS attendus ; un domaine non autorisé ne l'est pas.
+  en-têtes CORS attendus ; un domaine non autorisé reçoit l'en-tête `Origin`
+  refusé (pas d'`Access-Control-Allow-Origin`).
+- Les réponses portent `Strict-Transport-Security`, `Content-Security-Policy`,
+  `X-Content-Type-Options` et `X-Frame-Options`.
+- `POST /api/newsLetters/sabonner` et `PUT /api/utilisateur/envoyerFCMT`
+  répondent `404` (modules retirés).
 - Connexion avec un compte de test : jeton d'accès accepté, renouvellement de
   session valide, déconnexion suivie d'un renouvellement refusé (`401`).
 - Les routes publiques attendues (`GET /api/assurance`, recherche pharmacie)
   répondent sans jeton ; une route protégée sans jeton répond `401`.
-- Vérifier en lecture seule dans MySQL que `newsletter`, `jetons_revoques` et
-  `utilisateurs.fcm_tokens` existent, et que les journaux ne contiennent ni
-  secret, ni jeton, ni mot de passe.
+- Vérifier en lecture seule dans MySQL que `jetons_revoques` existe, et que les
+  journaux ne contiennent ni secret, ni jeton, ni mot de passe.
+- Confirmer dans Betterstack (Logtail + Uptime) que la source pointe vers
+  l'URL finale de production `https://apiassureappci-production-7708.up.railway.app`
+  et que le monitor `/health` est vert.
 - Parcours mobile/PWA critique validé en préproduction au préalable ; aucune
   connexion réelle n'est faite depuis la CI.
 
 ## 6. Retour arrière
 
 1. Redéployer l'artefact/déploiement API précédent dans l'hébergeur, sans
-   supprimer les tables ni la colonne ajoutées (elles sont compatibles avec
-   l'ancienne version et évitent une perte de données).
+   supprimer la table `jetons_revoques` (compatible avec l'ancienne version et
+   évite une perte de données).
 2. Si la PWA a été déployée, redéployer son image/commit précédent.
 3. Ne pas rétrograder le schéma par des `DROP` manuels. En cas de corruption
    avérée des données, restaurer la sauvegarde de la section 3 uniquement après

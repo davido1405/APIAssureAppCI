@@ -10,16 +10,10 @@ jest.mock("../config/db_config.js", () => ({
   getConnection: jest.fn(),
 }));
 jest.mock("../models/utilisateur", () => ({
-  envoyerFCMToken: jest.fn(),
   profilUtilisateur: jest.fn(),
   ajouterAssurance: jest.fn(),
   envoyerLocalisation: jest.fn(),
   rafraichirSession: jest.fn(),
-}));
-jest.mock("../models/newsLetters", () => ({
-  ListerAbonnementNewsletter: jest.fn(),
-  sabonner: jest.fn(),
-  supprimerabonnement: jest.fn(),
 }));
 jest.mock("../models/pharmacie", () => ({
   ajouterPharmacie: jest.fn(),
@@ -43,10 +37,8 @@ jest.mock("../logger", () => ({
 
 const { verifierJWT } = require("../middleware/auth");
 const routesUtilisateur = require("../routes/routes.utilisateur");
-const routesNewsLetters = require("../routes/routes.newsLetters");
 const routesPharmacie = require("../routes/routes.pharmacie");
 const modelUtilisateur = require("../models/utilisateur");
-const modelNewsLetters = require("../models/newsLetters");
 const modelPharmacie = require("../models/pharmacie");
 
 function jetonAcces(codeUtilisateur, options = {}) {
@@ -69,7 +61,6 @@ function creerAppMobile() {
   app.use(express.urlencoded({ extended: true }));
   app.use("/api", verifierJWT);
   app.use("/api/utilisateur", routesUtilisateur);
-  app.use("/api/newsLetters", routesNewsLetters);
   app.use("/api/pharmacie", routesPharmacie);
   return app;
 }
@@ -102,8 +93,8 @@ describe("Contrat API avec l'application mobile (JWT, GPS, erreurs)", () => {
 
   it("refuse une route protégée sans jeton avec le format d'erreur attendu", async () => {
     const res = await request(app)
-      .put("/api/utilisateur/envoyerFCMT")
-      .send({ code_utilisateur: "USER-1", fcm_token: "token-fcm" });
+      .put("/api/utilisateur/envoyerLocalisation")
+      .send({ code_utilisateur: "USER-1", latitude: 5.3, longitude: -4 });
 
     expect(res.status).toBe(401);
     expect(res.body).toEqual({
@@ -114,9 +105,9 @@ describe("Contrat API avec l'application mobile (JWT, GPS, erreurs)", () => {
 
   it("refuse un jeton invalide ou expiré avec le format d'erreur attendu", async () => {
     const res = await request(app)
-      .put("/api/utilisateur/envoyerFCMT")
+      .put("/api/utilisateur/envoyerLocalisation")
       .set("Authorization", "Bearer jeton.invalide.signature")
-      .send({ code_utilisateur: "USER-1", fcm_token: "token-fcm" });
+      .send({ code_utilisateur: "USER-1", latitude: 5.3, longitude: -4 });
 
     expect(res.status).toBe(403);
     expect(res.body).toEqual({
@@ -128,59 +119,77 @@ describe("Contrat API avec l'application mobile (JWT, GPS, erreurs)", () => {
   it("refuse un refresh token sur une route protégée", async () => {
     const refreshToken = jetonAcces("USER-1", { type: "refresh" });
     const res = await request(app)
-      .put("/api/utilisateur/envoyerFCMT")
+      .put("/api/utilisateur/envoyerLocalisation")
       .set("Authorization", `Bearer ${refreshToken}`)
-      .send({ code_utilisateur: "USER-1", fcm_token: "token-fcm" });
+      .send({ code_utilisateur: "USER-1", latitude: 5.3, longitude: -4 });
 
     expect(res.status).toBe(403);
-    expect(modelUtilisateur.envoyerFCMToken).not.toHaveBeenCalled();
+    expect(modelUtilisateur.envoyerLocalisation).not.toHaveBeenCalled();
   });
 
-  it("accepte le jeton d'accès mobile sur envoyerFCMT", async () => {
-    modelUtilisateur.envoyerFCMToken.mockResolvedValue({
+  it("accepte le jeton d'accès mobile sur envoyerLocalisation", async () => {
+    modelUtilisateur.envoyerLocalisation.mockResolvedValue({
       success: true,
-      message: "FCM Tokens mis à jour avec succès !",
+      message: "Position envoyé",
     });
 
     const res = await request(app)
-      .put("/api/utilisateur/envoyerFCMT")
+      .put("/api/utilisateur/envoyerLocalisation")
       .set("Authorization", `Bearer ${jetonAcces("USER-1")}`)
-      .send({ code_utilisateur: "USER-1", fcm_token: "token-fcm" });
+      .send({ code_utilisateur: "USER-1", latitude: 5.3, longitude: -4 });
 
     expect(res.status).toBe(200);
-    expect(modelUtilisateur.envoyerFCMToken).toHaveBeenCalledWith(
+    expect(modelUtilisateur.envoyerLocalisation).toHaveBeenCalledWith(
       "USER-1",
-      "token-fcm",
+      5.3,
+      -4,
     );
   });
 
-  it("refuse l'usurpation d'identité sur les abonnements mobile -> pharmacie", async () => {
+  it("refuse l'usurpation d'identité sur ajouterAssurance", async () => {
     const res = await request(app)
-      .post("/api/newsLetters/sabonner")
+      .post("/api/utilisateur/ajouterAssurance")
       .set("Authorization", `Bearer ${jetonAcces("USER-1")}`)
-      .send({ codePharmacie: "PHARM-1", codeUtilisateur: "VICTIME" });
+      .send({ codeUtilisateur: "VICTIME", nom_assurance: "NSIA" });
 
     expect(res.status).toBe(403);
-    expect(modelNewsLetters.sabonner).not.toHaveBeenCalled();
+    expect(modelUtilisateur.ajouterAssurance).not.toHaveBeenCalled();
   });
 
-  it("accepte un abonnement mobile légitime avec le codeUtilisateur du jeton", async () => {
-    modelNewsLetters.sabonner.mockResolvedValue({
+  it("accepte un ajout d'assurance légitime avec le codeUtilisateur du jeton", async () => {
+    modelUtilisateur.ajouterAssurance.mockResolvedValue({
       success: true,
-      message: "Abonnement éffectué avec succès !",
+      message: "Assurance ajoutée avec succès",
     });
 
     const res = await request(app)
-      .post("/api/newsLetters/sabonner")
+      .post("/api/utilisateur/ajouterAssurance")
       .set("Authorization", `Bearer ${jetonAcces("USER-1")}`)
-      .send({ codePharmacie: "PHARM-1", codeUtilisateur: "USER-1" });
+      .send({ codeUtilisateur: "USER-1", nom_assurance: "NSIA" });
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       success: true,
-      message: "Abonnement éffectué avec succès !",
+      message: "Assurance ajoutée avec succès",
     });
-    expect(modelNewsLetters.sabonner).toHaveBeenCalledWith("PHARM-1", "USER-1");
+    expect(modelUtilisateur.ajouterAssurance).toHaveBeenCalledWith(
+      "USER-1",
+      "NSIA",
+    );
+  });
+
+  it("les routes newsLetters et envoyerFCMT retirées renvoient 404", async () => {
+    const res1 = await request(app)
+      .post("/api/newsLetters/sabonner")
+      .set("Authorization", `Bearer ${jetonAcces("USER-1")}`)
+      .send({ codePharmacie: "PHARM-1", codeUtilisateur: "USER-1" });
+    const res2 = await request(app)
+      .put("/api/utilisateur/envoyerFCMT")
+      .set("Authorization", `Bearer ${jetonAcces("USER-1")}`)
+      .send({ code_utilisateur: "USER-1", fcm_token: "token" });
+
+    expect(res1.status).toBe(404);
+    expect(res2.status).toBe(404);
   });
 
   it("crée une pharmacie lorsque le gérant fournit une position GPS valide en Côte d'Ivoire", async () => {
@@ -270,14 +279,14 @@ describe("Contrat API avec l'application mobile (JWT, GPS, erreurs)", () => {
   });
 
   it("ne divulgue aucun détail interne lors d'une erreur serveur utilisateur", async () => {
-    modelUtilisateur.envoyerFCMToken.mockRejectedValue(
+    modelUtilisateur.envoyerLocalisation.mockRejectedValue(
       new Error("detail interne base"),
     );
 
     const res = await request(app)
-      .put("/api/utilisateur/envoyerFCMT")
+      .put("/api/utilisateur/envoyerLocalisation")
       .set("Authorization", `Bearer ${jetonAcces("USER-1")}`)
-      .send({ code_utilisateur: "USER-1", fcm_token: "token-fcm" });
+      .send({ code_utilisateur: "USER-1", latitude: 5.3, longitude: -4 });
 
     expect(res.status).toBe(500);
     expect(res.body).toEqual({ success: false, message: "Erreur serveur" });

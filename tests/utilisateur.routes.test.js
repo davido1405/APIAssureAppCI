@@ -3,7 +3,6 @@ const express = require("express");
 
 // mock model utilisateur to avoid DB if required transitively
 jest.mock("../models/utilisateur", () => ({
-  envoyerFCMToken: jest.fn(),
   profilUtilisateur: jest.fn(),
   ajouterAssurance: jest.fn(),
   envoyerLocalisation: jest.fn(),
@@ -32,53 +31,37 @@ describe("Utilisateur routes", () => {
     });
   });
 
-  it("PUT /envoyerFCMT enregistre le token FCM -> 200", async () => {
-    modelUtilisateur.envoyerFCMToken.mockResolvedValue({
-      success: true,
-      message: "FCM Tokens mis à jour avec succès !",
-    });
-
+  it("PUT /envoyerFCMT a été retiré (404)", async () => {
     const res = await request(app)
       .put("/api/utilisateur/envoyerFCMT")
       .send({ code_utilisateur: "USER-1", fcm_token: "token-fcm-1" });
 
+    expect(res.status).toBe(404);
+  });
+
+  it("POST /ajouterAssurance transmet au modèle", async () => {
+    modelUtilisateur.ajouterAssurance.mockResolvedValue({
+      success: true,
+      message: "Assurance ajoutée avec succès",
+    });
+
+    const res = await request(app)
+      .post("/api/utilisateur/ajouterAssurance")
+      .send({ codeUtilisateur: "USER-1", nom_assurance: "NSIA" });
+
     expect(res.status).toBe(200);
-    expect(res.body.success).toBe(true);
-    expect(modelUtilisateur.envoyerFCMToken).toHaveBeenCalledWith(
+    expect(modelUtilisateur.ajouterAssurance).toHaveBeenCalledWith(
       "USER-1",
-      "token-fcm-1",
+      "NSIA",
     );
   });
 
-  it("PUT /envoyerFCMT sans token -> 400", async () => {
+  it("POST /profilutilisateur renvoie 500 JSON si le modèle échoue", async () => {
+    modelUtilisateur.profilUtilisateur.mockRejectedValue(new Error("boom"));
+
     const res = await request(app)
-      .put("/api/utilisateur/envoyerFCMT")
+      .post("/api/utilisateur/profilutilisateur")
       .send({ code_utilisateur: "USER-1" });
-
-    expect(res.status).toBe(400);
-    expect(modelUtilisateur.envoyerFCMToken).not.toHaveBeenCalled();
-  });
-
-  it("PUT /envoyerFCMT utilisateur inconnu -> 400", async () => {
-    modelUtilisateur.envoyerFCMToken.mockResolvedValue({
-      success: false,
-      message: "Aucun utilisateur trouvé. Veuillez vous inscrire",
-    });
-
-    const res = await request(app)
-      .put("/api/utilisateur/envoyerFCMT")
-      .send({ code_utilisateur: "INCONNU", fcm_token: "token-fcm-1" });
-
-    expect(res.status).toBe(400);
-    expect(res.body.success).toBe(false);
-  });
-
-  it("PUT /envoyerFCMT erreur modèle -> 500 JSON", async () => {
-    modelUtilisateur.envoyerFCMToken.mockRejectedValue(new Error("boom"));
-
-    const res = await request(app)
-      .put("/api/utilisateur/envoyerFCMT")
-      .send({ code_utilisateur: "USER-1", fcm_token: "token-fcm-1" });
 
     expect(res.status).toBe(500);
     expect(res.body).toEqual({ success: false, message: "Erreur serveur" });

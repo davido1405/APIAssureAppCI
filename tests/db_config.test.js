@@ -7,6 +7,7 @@ function chargerDb(env) {
   const anciens = { ...process.env };
   const mysql = require("mysql2");
   const pool = {
+    on: jest.fn(),
     getConnection: jest.fn((cb) => cb(null, { release: jest.fn() })),
     promise: jest.fn(() => ({ query: jest.fn() })),
   };
@@ -21,7 +22,7 @@ function chargerDb(env) {
   }
 }
 
-describe("Configuration MySQL sécurisée", () => {
+describe("Configuration MySQL sécurisée et adaptée aux hébergeurs gratuits", () => {
   const envBase = {
     NODE_ENV: "development",
     MYSQLHOST: "localhost",
@@ -45,6 +46,38 @@ describe("Configuration MySQL sécurisée", () => {
     const options = chargerDb(envBase);
     expect(options.user).toBe("app");
     expect(options.password).toBe("secret-dedie");
+  });
+
+  it("limite le pool à 5 connexions par défaut", () => {
+    const options = chargerDb(envBase);
+    expect(options.connectionLimit).toBe(5);
+    expect(options.maxIdle).toBe(5);
+    expect(options.waitForConnections).toBe(true);
+  });
+
+  it("accepte MYSQL_CONNECTION_LIMIT dans la borne 1..20", () => {
+    expect(
+      chargerDb({ ...envBase, MYSQL_CONNECTION_LIMIT: "10" }).connectionLimit,
+    ).toBe(10);
+    expect(
+      chargerDb({ ...envBase, MYSQL_CONNECTION_LIMIT: "80" }).connectionLimit,
+    ).toBe(20);
+    expect(
+      chargerDb({ ...envBase, MYSQL_CONNECTION_LIMIT: "0" }).connectionLimit,
+    ).toBe(1);
+    expect(
+      chargerDb({ ...envBase, MYSQL_CONNECTION_LIMIT: "abc" }).connectionLimit,
+    ).toBe(5);
+  });
+
+  it("configure les timeouts et le keepalive pour survivre aux coupures", () => {
+    const options = chargerDb(envBase);
+    expect(options.connectTimeout).toBe(10000);
+    expect(options.enableKeepAlive).toBe(true);
+    expect(options.idleTimeout).toBe(60000);
+    expect(
+      chargerDb({ ...envBase, MYSQL_CONNECT_TIMEOUT: "2500" }).connectTimeout,
+    ).toBe(2500);
   });
 
   it("active TLS vérifié en production", () => {
@@ -72,7 +105,8 @@ describe("Configuration MySQL sécurisée", () => {
   it("charge une CA lisible depuis MYSQL_SSL_CA", () => {
     const dossier = fs.mkdtempSync(path.join(os.tmpdir(), "ca-mysql-"));
     const fichierCa = path.join(dossier, "ca.pem");
-    const contenu = "-----BEGIN CERTIFICATE-----\nCERTIFICAT-TEST\n-----END CERTIFICATE-----\n";
+    const contenu =
+      "-----BEGIN CERTIFICATE-----\nCERTIFICAT-TEST\n-----END CERTIFICATE-----\n";
     fs.writeFileSync(fichierCa, contenu, "utf8");
     try {
       const options = chargerDb({
